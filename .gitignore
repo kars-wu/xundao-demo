@@ -1,0 +1,4 @@
+.DS_Store
+generate_friday_assets.py
+assets/bg_summon.svg
+assets/beasts/*.svg

@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>砍树修仙录 · 寻道大千-like 极简 Demo</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 主舞台全画幅铺开，顶部悬浮通透 HUD -->
+    <main class="stage-area" id="stage-area">
+      <div class="stage-bg"></div>
+      <div class="stage-vignette"></div>
+
+      <!-- 悬浮通透顶部 HUD（无纯色黑条） -->
+      <header class="top-hud">
+        <div class="hud-profile" id="hud-profile" title="点击查看完整属性">
+          <div class="avatar-ring">
+            <img src="assets/hero_cut.png" alt="主角" />
+            <span class="avatar-lv" id="hud-level">1</span>
+          </div>
+          <div class="profile-meta">
+            <div class="profile-row">
+              <span class="realm-name" id="hud-realm">炼气初期</span>
+              <span class="cp-chip"><small>战力</small><b class="cp-val" id="hud-cp">0</b></span>
+            </div>
+            <div class="exp-bar">
+              <div class="exp-fill" id="hud-exp-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <div class="res-bar-glass">
+            <div class="res-item" title="仙桃：砍树消耗"><span id="ic-peach"></span><b id="res-peaches">45</b></div>
+            <span class="res-sep"></span>
+            <div class="res-item" title="灵石：升级灵树"><span id="ic-stone"></span><b id="res-stones">40</b></div>
+            <span class="res-sep"></span>
+            <div class="res-item" title="玉璧：灵兽抽卡/加速"><span id="ic-jade"></span><b id="res-jade">30</b></div>
+          </div>
+          <div class="hud-tools">
+            <button class="circle-tool-btn" id="btn-mute" title="音效开关"></button>
+            <button class="circle-tool-btn debug-dot" id="btn-debug-open" title="策划调试面板"></button>
+          </div>
+        </div>
+      </header>
+
+      <!-- 左上角纵向功能挂件（背包 / 挂机 / 任务成就，纯图标+文字） -->
+      <aside class="side-dock left">
+        <button class="dock-orb" id="btn-bag" title="人物状态与储物背包"></button>
+        <button class="dock-orb" id="btn-afk-chest" title="领取离线/挂机收益"></button>
+        <button class="dock-orb" id="btn-tasks" title="任务、成就与解锁路线"></button>
+      </aside>
+
+      <!-- 右上角纵向功能挂件（历练 / 灵兽 / 秘境 / 斗法，纯图标+文字） -->
+      <aside class="side-dock right">
+        <button class="dock-orb" id="btn-stage" title="主线历练闯关"></button>
+        <button class="dock-orb" id="btn-gacha" title="灵兽十连召唤池"></button>
+        <button class="dock-orb" id="btn-dungeon" title="秘境资源副本"></button>
+        <button class="dock-orb" id="btn-arena" title="全服斗法竞技场"></button>
+      </aside>
+
+      <div class="actors-layer">
+        <div class="actor hero-wrap">
+          <div class="stage-beasts" id="stage-beasts" title="点击管理出战灵兽"></div>
+          <div class="ground-shadow"></div>
+          <img id="hero-sprite" src="assets/hero_cut.png" alt="修仙小猪" draggable="false" />
+        </div>
+
+        <div class="slash-vfx" id="slash-vfx"></div>
+
+        <div class="actor tree-wrap">
+          <div class="ground-shadow tree-shadow"></div>
+          <img id="tree-sprite" src="assets/tree_cut.png" alt="仙桃灵树" draggable="false" title="点击也可直接砍树！" />
+        </div>
+      </div>
+
+      <div class="vfx-layer" id="vfx-layer"></div>
+
+      <!-- 底部墨雾渐变操作台（极简三件套：灵树 / 砍树 / 自动砍树） -->
+      <footer class="bottom-dock">
+        <div class="primary-row">
+          <button class="side-seal" id="btn-tree-lv"></button>
+
+          <button class="chop-seal" id="btn-chop">
+            <span class="chop-ring"></span>
+            <span class="chop-icon" id="ic-chop-axe"></span>
+            <span class="chop-label">砍 树</span>
+            <span class="chop-cost" id="chop-cost-badge">45</span>
+          </button>
+
+          <button class="side-seal" id="btn-auto-chop"></button>
+        </div>
+      </footer>
+    </main>
+
+    <!-- 超燃奥义动画战斗覆盖层（历练 / 副本 / 竞技场共用） -->
+    <div class="overlay hidden" id="battle-overlay">
+      <div class="battle-card">
+        <div class="battle-header">
+          <span id="battle-stage-title">历练第 1 关</span>
+          <button class="icon-btn" id="battle-speed-btn">1x 倍速</button>
+        </div>
+
+        <div class="battle-arena" id="battle-arena-box">
+          <canvas class="battle-vfx-canvas" id="battle-vfx-canvas"></canvas>
+
+          <!-- 动漫奥义横幅 Cut-in！ -->
+          <div class="battle-cutin hidden" id="battle-cutin"></div>
+
+          <div class="b-side" id="b-hero-wrap">
+            <div class="b-cp" id="battle-hero-cp">战力 0</div>
+            <img id="b-hero-img" src="assets/hero_cut.png" alt="道友" />
+            <div class="hp-bar"><div class="hp-fill hero" id="b-hero-hp-fill"></div></div>
+            <div class="rage-bar" title="怒气满自动放必杀「开天裂地斩」"><div class="rage-fill" id="b-hero-rage-fill"></div></div>
+            <div class="hp-text" id="b-hero-hp-text">0 / 0</div>
+          </div>
+
+          <div class="vs-badge">VS</div>
+
+          <div class="b-side" id="b-boss-wrap">
+            <div class="b-cp boss" id="battle-boss-cp">妖力 0</div>
+            <img id="b-boss-img" src="assets/boss_cut.png" alt="敌方" />
+            <div class="hp-bar"><div class="hp-fill boss" id="b-boss-hp-fill"></div></div>
+            <div class="hp-text" id="b-boss-hp-text">0 / 0</div>
+          </div>
+        </div>
+
+        <div class="battle-active-beasts" id="battle-active-beasts"></div>
+        <div class="battle-log" id="battle-log"></div>
+        <div class="battle-result hidden" id="battle-result"></div>
+      </div>
+    </div>
+
+    <!-- 人物状态 & 储物背包弹窗（统一管理装备 + 一键换装/一键分解） -->
+    <div class="overlay hidden" id="bag-modal">
+      <div class="sheet-card bag-sheet">
+        <div class="sheet-header">
+          <h3>人物状态 · 储物背包</h3>
+          <div class="bag-head-right">
+            <span class="bag-cap-pill" id="bag-cap-pill">0 / 36</span>
+            <button class="close-btn" data-close="bag-modal">✕</button>
+          </div>
+        </div>
+        <div class="sheet-body bag-body" id="bag-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 新装备灵宝鉴赏对比浮层（砍树即时二选一 + 背包装备查看共用） -->
+    <div class="overlay hidden" id="compare-overlay">
+      <div class="compare-modal" id="compare-modal">
+        <div class="cm-topbar" id="compare-topbar"></div>
+        <div class="compare-grid" id="compare-grid"></div>
+        <div class="compare-actions">
+          <button class="cm-btn cm-btn-ghost" id="btn-sell-gear">分解灵宝</button>
+          <button class="cm-btn cm-btn-gold" id="btn-equip-gear">替换穿戴</button>
+        </div>
+        <div class="cm-close-row">
+          <button class="cm-dismiss-link" id="btn-stash-gear">暂存背包（留作备用流派）</button>
+          <span class="cm-key-sep">·</span>
+          <span class="cm-key-tip">Space 快捷二选一</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 任务 · 成就 & 仙途路线弹窗 -->
+    <div class="overlay hidden" id="quest-modal">
+      <div class="sheet-card">
+        <div class="sheet-header">
+          <h3>任务 · 成就</h3>
+          <button class="close-btn" data-close="quest-modal">✕</button>
+        </div>
+        <div class="sheet-body" id="quest-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 新功能解锁庆典弹窗 -->
+    <div class="overlay hidden" id="unlock-modal">
+      <div class="sheet-card unlock-sheet">
+        <div class="sheet-body" id="unlock-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 秘境副本弹窗 (Lv.8) -->
+    <div class="overlay hidden" id="dungeon-modal">
+      <div class="sheet-card">
+        <div class="sheet-header">
+          <h3>🏔️ 秘境副本（每日刷资源）</h3>
+          <button class="close-btn" data-close="dungeon-modal">✕</button>
+        </div>
+        <div class="sheet-body" id="dungeon-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 斗法竞技场弹窗 (Lv.12) -->
+    <div class="overlay hidden" id="arena-modal">
+      <div class="sheet-card">
+        <div class="sheet-header">
+          <h3>🏆 斗法竞技场（百强榜）</h3>
+          <button class="close-btn" data-close="arena-modal">✕</button>
+        </div>
+        <div class="sheet-body" id="arena-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 灵树升级 & 爆率弹窗 -->
+    <div class="overlay hidden" id="tree-modal">
+      <div class="sheet-card">
+        <div class="sheet-header">
+          <h3>🌳 仙树培育与爆率表</h3>
+          <button class="close-btn" data-close="tree-modal">✕</button>
+        </div>
+        <div class="sheet-body" id="tree-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 自动砍树过滤弹窗 -->
+    <div class="overlay hidden" id="auto-modal">
+      <div class="sheet-card">
+        <div class="sheet-header">
+          <h3>🤖 自动砍树过滤规则</h3>
+          <button class="close-btn" data-close="auto-modal">✕</button>
+        </div>
+        <div class="sheet-body" id="auto-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 通用详情弹窗（属性 / 装备 / 解锁路线） -->
+    <div class="overlay hidden" id="info-modal">
+      <div class="sheet-card">
+        <div class="sheet-header">
+          <h3 id="info-modal-title">详情</h3>
+          <button class="close-btn" data-close="info-modal">✕</button>
+        </div>
+        <div class="sheet-body" id="info-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 灵兽十连抽卡池 & 图鉴弹窗 -->
+    <div class="overlay hidden" id="gacha-modal">
+      <div class="sheet-card gacha-sheet">
+        <div class="sheet-header">
+          <h3>🎴 灵兽召唤池</h3>
+          <div class="gacha-head-right">
+            <span class="gacha-jade-pill">🟢 <b id="gacha-jade-num">30</b></span>
+            <button class="close-btn" data-close="gacha-modal">✕</button>
+          </div>
+        </div>
+        <div class="gacha-tabs">
+          <button class="g-tab active" id="tab-gacha-summon">召唤卡池</button>
+          <button class="g-tab" id="tab-gacha-roster">灵兽图鉴 (0/10)</button>
+        </div>
+        <div class="sheet-body" id="gacha-body"></div>
+      </div>
+    </div>
+
+    <!-- 全屏电影级炫酷抽卡演出舞台 -->
+    <div class="gacha-cinema hidden" id="gacha-cinema">
+      <div class="cinema-bg"></div>
+      <canvas class="cinema-canvas" id="gacha-vfx-canvas"></canvas>
+      <div class="cinema-flash" id="cinema-flash"></div>
+      <button class="cinema-skip-btn" id="btn-cinema-skip">跳过演出 ⏭</button>
+
+      <div class="cinema-charge-stage hidden" id="cinema-charge-stage">
+        <div class="magic-circle-3d" id="magic-circle-3d">
+          <svg class="circle-outer" viewBox="0 0 240 240">
+            <circle cx="120" cy="120" r="110" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="12 6"/>
+            <circle cx="120" cy="120" r="96" fill="none" stroke="currentColor" stroke-width="1.5"/>
+            <polygon points="120,16 210,172 30,172" fill="none" stroke="currentColor" stroke-width="2"/>
+            <polygon points="120,224 210,68 30,68" fill="none" stroke="currentColor" stroke-width="2"/>
+          </svg>
+          <svg class="circle-inner" viewBox="0 0 180 180">
+            <circle cx="90" cy="90" r="78" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="6 8"/>
+            <rect x="35" y="35" width="110" height="110" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            <rect x="35" y="35" width="110" height="110" transform="rotate(45 90 90)" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          </svg>
+        </div>
+        <div class="charge-orb-wrap">
+          <div class="charge-orb" id="charge-orb"><span class="orb-rune">☯</span></div>
+        </div>
+        <div class="charge-caption" id="charge-caption">🌠 天外仙星坠落...</div>
+      </div>
+
+      <div class="cinema-reveal-stage hidden" id="cinema-reveal-stage">
+        <div class="gr-title" id="cinema-reveal-title">✨ 灵兽降临 ✨</div>
+        <div class="gacha-cards-grid" id="gacha-cards-grid"></div>
+        <div class="gr-summary" id="gacha-result-summary"></div>
+        <div class="gr-actions" id="cinema-reveal-actions">
+          <button class="btn-secondary" id="btn-gacha-ok">收下灵兽</button>
+          <button class="btn-warn" id="btn-gacha-again">再来十连</button>
+        </div>
+      </div>
+
+      <div class="cinema-spotlight hidden" id="cinema-spotlight">
+        <div class="spotlight-rays" id="spotlight-rays"></div>
+        <div class="spotlight-content" id="spotlight-content"></div>
+        <div class="spotlight-tap-hint">点击任意处继续</div>
+      </div>
+    </div>
+
+    <!-- 策划调参调试弹窗 -->
+    <div class="overlay hidden" id="debug-modal">
+      <div class="sheet-card">
+        <div class="sheet-header">
+          <h3>⚙ 策划体验 / 调试面板</h3>
+          <button class="close-btn" data-close="debug-modal">✕</button>
+        </div>
+        <div class="sheet-body debug-grid">
+          <p class="debug-desc">快速测试各等级解锁节点、UR 碎屏抽卡演出、副本与竞技场：</p>
+          <button class="btn-primary" id="btn-dbg-lv5">⬆️ 角色立即升 5 级（触发解锁庆典）</button>
+          <button class="btn-primary" id="btn-dbg-unlock-all">🔓 一键解锁全部玩法（抽卡/副本/斗法）</button>
+          <button class="btn-warn" id="btn-dbg-ur-pull">🐲 直接体验【UR 鸿蒙十连】碎屏演出</button>
+          <button class="btn-secondary" id="btn-dbg-peaches">🍑 发放 +100 仙桃</button>
+          <button class="btn-secondary" id="btn-dbg-stones">💎 发放 +3,000 灵石</button>
+          <button class="btn-secondary" id="btn-dbg-jade">🟢 发放 +100 玉璧</button>
+          <button class="btn-warn" id="btn-dbg-mythic">🔥 下一刀必出【神品红装】</button>
+          <button class="btn-danger" id="btn-dbg-reset">🗑 重置存档（从 Lv.1 重新体验引导）</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="audio.js"></script>
+  <script src="gacha_vfx.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
