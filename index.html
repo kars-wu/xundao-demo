@@ -17,7 +17,7 @@
       <header class="top-hud">
         <div class="hud-profile" id="hud-profile" title="点击查看完整属性">
           <div class="avatar-ring">
-            <img src="assets/laifu_hero.png" alt="来福" />
+            <img id="hud-avatar-img" src="assets/laifu_hero.png" alt="来福" />
             <span class="avatar-lv" id="hud-level">1</span>
           </div>
           <div class="profile-meta">
@@ -299,6 +299,30 @@
       </div>
     </div>
 
+    <!-- 来福境界飞升 · 全屏化形进化演出层 -->
+    <div class="evo-cinema hidden" id="evo-cinema">
+      <div class="cinema-bg"></div>
+      <canvas class="cinema-canvas" id="evo-vfx-canvas"></canvas>
+      <div class="cinema-flash" id="evo-flash"></div>
+
+      <div class="evo-stage" id="evo-stage">
+        <div class="spotlight-rays evo-rays hidden" id="evo-rays"></div>
+        <div class="evo-magic-ring" id="evo-magic-ring"></div>
+        <div class="evo-badge" id="evo-badge">⚡ 境界圆满 · 渡劫化形 ⚡</div>
+        <div class="evo-sprite-wrap">
+          <img class="evo-sprite" id="evo-sprite" src="assets/laifu_hero.png" alt="来福进化" />
+        </div>
+        <div class="evo-info hidden" id="evo-info">
+          <div class="evo-new-name" id="evo-new-name">筑基雷韵 · 灵犬来福</div>
+          <div class="evo-bonus" id="evo-bonus">化形神通：全属性永久 ×1.25！</div>
+          <div class="evo-desc" id="evo-desc"></div>
+          <button class="cm-btn cm-btn-gold evo-ok-btn" id="btn-evo-done">
+            <span>收下神通 · 继续修仙</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- 策划调参调试弹窗 -->
     <div class="overlay hidden" id="debug-modal">
       <div class="sheet-card">
@@ -307,7 +331,8 @@
           <button class="close-btn" data-close="debug-modal">✕</button>
         </div>
         <div class="sheet-body debug-grid">
-          <p class="debug-desc">快速测试各等级解锁节点、UR 碎屏抽卡演出、副本与竞技场：</p>
+          <p class="debug-desc">快速测试各等级解锁节点、来福大境界化形进化、UR 碎屏抽卡、副本与竞技场：</p>
+          <button class="btn-warn" id="btn-dbg-evolve">✨ 触发来福【下一大阶化形进化】演出</button>
           <button class="btn-primary" id="btn-dbg-lv5">⬆️ 角色立即升 5 级（触发解锁庆典）</button>
           <button class="btn-primary" id="btn-dbg-unlock-all">🔓 一键解锁全部玩法（抽卡/副本/斗法）</button>
           <button class="btn-warn" id="btn-dbg-ur-pull">🐲 直接体验【UR 鸿蒙十连】碎屏演出</button>

@@ -197,6 +197,21 @@ const SFX = (() => {
     });
   }
 
+  // 境界化形进化史诗音效（能量脉动加速 + 飞升圣光和弦）
+  function evolutionCharge() {
+    [220, 261, 311, 370, 440, 523, 622, 740].forEach((f, i) => {
+      tone({ freq: f, type: 'triangle', duration: 0.16, gain: 0.11 + i * 0.01, delay: i * 0.12 });
+    });
+    tone({ freq: 90, endFreq: 260, type: 'sawtooth', duration: 1.05, gain: 0.09 });
+  }
+
+  function evolutionAscend() {
+    tone({ freq: 130, endFreq: 48, type: 'triangle', duration: 0.48, gain: 0.24 });
+    [523, 659, 784, 1046, 1318, 1568, 2093].forEach((f, i) => {
+      tone({ freq: f, type: 'triangle', duration: 0.45, gain: 0.17, delay: 0.04 + i * 0.055 });
+    });
+  }
+
   // 新玩法解锁庆典号角
   function unlockFanfare() {
     [523, 659, 784, 1046, 1318].forEach((f, i) => {
@@ -217,5 +232,5 @@ const SFX = (() => {
     return muted;
   }
 
-  return { chop, drop, equip, sell, levelUp, hit, crit, dodge, victory, defeat, gachaMeteor, gachaShatter, gachaCharge, gachaBurst, gachaSpotlight, gachaFlip, heroUltimate, beastSkill, unlockFanfare, setMuted, isMuted };
+  return { chop, drop, equip, sell, levelUp, hit, crit, dodge, victory, defeat, gachaMeteor, gachaShatter, gachaCharge, gachaBurst, gachaSpotlight, gachaFlip, heroUltimate, beastSkill, unlockFanfare, evolutionCharge, evolutionAscend, setMuted, isMuted };
 })();

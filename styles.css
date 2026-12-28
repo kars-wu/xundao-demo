@@ -2955,3 +2955,157 @@ body {
   border-radius: 12px;
   padding: 24px 12px;
 }
+
+/* ==================== 来福境界飞升 · 化形进化全屏演出 ==================== */
+.evo-cinema {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #070914;
+}
+
+.evo-stage {
+  position: relative;
+  z-index: 8;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 26px 20px;
+  gap: 14px;
+}
+
+.evo-rays {
+  top: 42%;
+  width: 560px;
+  height: 560px;
+  opacity: 0.34;
+}
+
+.evo-magic-ring {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  border: 2px dashed currentColor;
+  transform: translate(-50%, -50%) perspective(480px) rotateX(60deg);
+  box-shadow: 0 0 28px currentColor, inset 0 0 20px currentColor;
+  opacity: 0.72;
+  animation: evoRingSpin 4s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes evoRingSpin {
+  from { transform: translate(-50%, -50%) perspective(480px) rotateX(60deg) rotateZ(0deg); }
+  to { transform: translate(-50%, -50%) perspective(480px) rotateX(60deg) rotateZ(360deg); }
+}
+
+.evo-badge {
+  position: relative;
+  z-index: 3;
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 1.5px;
+  padding: 5px 16px;
+  border-radius: 99px;
+  border: 1.5px solid #fde047;
+  background: rgba(8, 12, 22, 0.78);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+
+.evo-sprite-wrap {
+  position: relative;
+  z-index: 3;
+  height: 230px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.evo-sprite {
+  max-height: 220px;
+  max-width: 230px;
+  object-fit: contain;
+  --evo-glow: rgba(253, 224, 71, 0.85);
+}
+
+.evo-sprite.charging {
+  animation: evoCharge 0.45s ease-in-out infinite alternate;
+}
+
+.evo-sprite.morphing {
+  animation: evoMorph 0.14s ease-in-out infinite alternate;
+}
+
+.evo-sprite.ascended {
+  filter: drop-shadow(0 0 22px var(--evo-glow)) drop-shadow(0 10px 18px rgba(0, 0, 0, 0.6));
+  animation: evoAscendPop 0.55s cubic-bezier(0.2, 1.45, 0.36, 1);
+}
+
+@keyframes evoCharge {
+  from { transform: scale(0.95); filter: brightness(1.1) drop-shadow(0 0 12px #fff); }
+  to { transform: scale(1.08); filter: brightness(1.9) drop-shadow(0 0 26px #fde047); }
+}
+
+@keyframes evoMorph {
+  from { transform: scale(0.86); filter: brightness(3.8) contrast(0.3) drop-shadow(0 0 36px #fff); }
+  to { transform: scale(1.22); filter: brightness(5) contrast(0.1) drop-shadow(0 0 50px #fff); }
+}
+
+@keyframes evoAscendPop {
+  0% { opacity: 0; transform: scale(0.35) translateY(30px); filter: brightness(4); }
+  65% { opacity: 1; transform: scale(1.14) translateY(-4px); filter: brightness(1.4); }
+  100% { opacity: 1; transform: scale(1) translateY(0); filter: brightness(1); }
+}
+
+.evo-info {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  animation: popIn 0.35s ease;
+}
+
+.evo-new-name {
+  font-size: 23px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+}
+
+.evo-bonus {
+  font-size: 12px;
+  font-weight: 800;
+  color: #4ade80;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.42);
+  padding: 4px 12px;
+  border-radius: 99px;
+}
+
+.evo-desc {
+  font-size: 12px;
+  color: #cbd5e1;
+  line-height: 1.5;
+  background: rgba(10, 16, 26, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 9px 12px;
+  border-radius: 12px;
+}
+
+.evo-ok-btn {
+  width: 100%;
+  margin-top: 4px;
+  padding: 11px 12px;
+}

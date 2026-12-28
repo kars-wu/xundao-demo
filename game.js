@@ -26,6 +26,7 @@
       deployedBeasts: [],
       claimedUnlocks: [],   // 已弹出庆典并领礼的新功能 key
       claimedAchievements: [], // 已领取的成就 ID
+      heroStage: 0,         // 来福当前已化形阶段 (0=炼气, 1=筑基, 2=金丹, 3=鸿蒙仙帝)
       unlockedAll: false,   // 调试模式一键全解锁
       dungeons: {
         peach_garden: { cleared: 0, left: 3 },
@@ -244,6 +245,14 @@
       stats.lifesteal += (cfg.passive.lifesteal || 0) * mult;
     });
 
+    // 应用来福当前大境界化形的全属性倍率！
+    const form = GAME_DATA.getHeroForm(state.level);
+    const fm = form.statMult || 1.0;
+    stats.hp = Math.round(stats.hp * fm);
+    stats.atk = Math.round(stats.atk * fm);
+    stats.def = Math.round(stats.def * fm);
+    stats.spd = Math.round(stats.spd * fm);
+
     stats.crit = Math.min(85, Math.round(stats.crit * 10) / 10);
     stats.combo = Math.min(80, Math.round(stats.combo * 10) / 10);
     stats.dodge = Math.min(75, Math.round(stats.dodge * 10) / 10);
@@ -432,8 +441,102 @@
       SFX.levelUp();
       spawnFloatingText(`突破！Lv.${state.level} ${GAME_DATA.getRealmName(state.level)}`, '#fde047', 50, 25, true);
       spawnParticles(18, ['#fde047', '#38bdf8', '#ffffff'], 32, 55);
+      checkHeroEvolution();
       checkNewUnlocks();
     }
+  }
+
+  // ============================================================
+  // 来福大境界化形 · 全屏进化演出系统
+  // ============================================================
+  let evoTimers = [];
+
+  function checkHeroEvolution() {
+    const newForm = GAME_DATA.getHeroForm(state.level);
+    if (newForm.stage > (state.heroStage || 0)) {
+      const oldForm = GAME_DATA.HERO_FORMS[state.heroStage || 0] || GAME_DATA.HERO_FORMS[0];
+      state.heroStage = newForm.stage;
+      saveState();
+      triggerEvolutionCinema(oldForm, newForm);
+    }
+  }
+
+  function triggerEvolutionCinema(oldForm, newForm) {
+    if (state.autoConfig.enabled) stopAutoChop();
+    evoTimers.forEach(clearTimeout);
+    evoTimers = [];
+
+    const cinema = $('evo-cinema');
+    const sprite = $('evo-sprite');
+    const badge = $('evo-badge');
+    const info = $('evo-info');
+    const rays = $('evo-rays');
+    const ring = $('evo-magic-ring');
+    const flash = $('evo-flash');
+
+    cinema.classList.remove('hidden', 'shake-sm', 'shake-lg');
+    info.classList.add('hidden');
+    rays.classList.add('hidden');
+    ring.style.color = newForm.color;
+    rays.style.setProperty('--ray-color', newForm.color);
+
+    sprite.src = oldForm.img;
+    sprite.className = 'evo-sprite charging';
+    badge.textContent = `⚡ ${newForm.realmTag}渡劫 · 来福血脉觉醒中...`;
+    badge.style.color = '#fef3c7';
+    badge.style.borderColor = newForm.color;
+
+    if (window.GACHA_VFX) {
+      GACHA_VFX.init($('evo-vfx-canvas'));
+      GACHA_VFX.startCharge(newForm.tier);
+    }
+    SFX.evolutionCharge();
+
+    // 550ms：渡劫天雷劈下 + 高频白光脉动
+    evoTimers.push(setTimeout(() => {
+      if (window.GACHA_VFX) GACHA_VFX.triggerLightning(newForm.tier, newForm.stage >= 3);
+      triggerScreenShake(false, 'evo-cinema');
+      sprite.className = 'evo-sprite morphing';
+      badge.textContent = `✨ 灵力蜕变 · 形态重塑中！！`;
+    }, 580));
+
+    // 1220ms：破茧飞升闪爆 -> 切换全新进化形态立绘！
+    evoTimers.push(setTimeout(() => {
+      SFX.gachaShatter();
+      SFX.evolutionAscend();
+      flash.style.background = `radial-gradient(circle, #ffffff 0%, ${newForm.color} 60%, transparent 100%)`;
+      flash.classList.remove('play');
+      void flash.offsetWidth;
+      flash.classList.add('play');
+      triggerScreenShake(true, 'evo-cinema');
+
+      if (window.GACHA_VFX) GACHA_VFX.startSpotlightEmbers(newForm.tier);
+
+      sprite.src = newForm.img;
+      sprite.className = 'evo-sprite ascended';
+      sprite.style.setProperty('--evo-glow', newForm.glow);
+      rays.classList.remove('hidden');
+
+      badge.textContent = `🌟 ${newForm.realmTag}化形成功！`;
+      badge.style.color = newForm.color;
+
+      $('evo-new-name').textContent = newForm.name;
+      $('evo-new-name').style.color = newForm.color;
+      $('evo-bonus').textContent = `化形神通：全属性永久 ×${newForm.statMult.toFixed(2)}（战力暴涨至 ${fmt(getPlayerCP())}）`;
+      $('evo-desc').textContent = newForm.desc;
+      info.classList.remove('hidden');
+
+      renderAll();
+    }, 1220));
+
+    $('btn-evo-done').onclick = () => {
+      evoTimers.forEach(clearTimeout);
+      evoTimers = [];
+      if (window.GACHA_VFX) GACHA_VFX.stop();
+      cinema.classList.add('hidden');
+      renderAll();
+      showNextUnlockCelebration();
+    };
   }
 
   // 从背包打开单件装备对比（灵宝鉴赏）
@@ -688,10 +791,10 @@
       <section class="char-status-card">
         <div class="cs-top">
           <div class="cs-hero-box">
-            <img src="assets/laifu_hero.png" alt="主角" />
+            <img src="${GAME_DATA.getHeroForm(state.level).img}" alt="来福" />
             <div class="cs-hero-meta">
-              <div class="cs-realm"><b>来福</b> · Lv.${state.level} ${GAME_DATA.getRealmName(state.level)}</div>
-              <div class="cs-cp">总战力 <b>${fmt(getPlayerCP())}</b></div>
+              <div class="cs-realm"><b>${GAME_DATA.getHeroForm(state.level).name}</b></div>
+              <div class="cs-cp">Lv.${state.level} · 总战力 <b>${fmt(getPlayerCP())}</b></div>
             </div>
           </div>
           <div class="cs-stats-mini">
@@ -901,7 +1004,7 @@
       mode: 'arena',
       title: `🏆 斗法竞技 · 挑战第 ${opp.rank} 名 ${opp.name}`,
       enemyName: opp.name,
-      enemyImg: 'assets/laifu_hero.png',
+      enemyImg: GAME_DATA.getHeroForm(Math.max(1, Math.round(1 + ((101 - opp.rank) / 100) * 40))).img,
       enemyFlip: true,
       enemyStats: opp.stats,
       enemyCp: opp.cp,
@@ -966,6 +1069,8 @@
     $('battle-speed-btn').textContent = `${state.battleSpeed}x 倍速`;
     $('battle-hero-cp').textContent = `来福 · 战力 ${fmt(getPlayerCP())}`;
     $('battle-boss-cp').textContent = `${cfg.enemyName} · ${fmt(cfg.enemyCp)}`;
+    const heroForm = GAME_DATA.getHeroForm(state.level);
+    $('b-hero-img').src = heroForm.img;
     const bossImg = $('b-boss-img');
     bossImg.src = cfg.enemyImg;
     bossImg.classList.toggle('flip-x', !!cfg.enemyFlip);
@@ -1032,7 +1137,7 @@
       if (isHeroUlt) {
         pRage = 0;
         SFX.heroUltimate();
-        showBattleCutin('assets/laifu_hero.png', '开天裂地斩！', '⚡ 来福怒气奥义', '#fde047');
+        showBattleCutin(heroForm.img, '开天裂地斩！', `⚡ ${heroForm.name} · 怒气奥义`, heroForm.color);
       }
 
       atkEl.classList.remove('lunge-right', 'lunge-left');
@@ -2003,10 +2108,27 @@
 
   function renderHUD() {
     const cp = getPlayerCP();
+    const form = GAME_DATA.getHeroForm(state.level);
     $('hud-level').textContent = state.level;
     $('hud-realm').textContent = GAME_DATA.getRealmName(state.level);
     $('hud-exp-fill').style.width = Math.min(100, (state.exp / GAME_DATA.expForLevel(state.level)) * 100) + '%';
     $('hud-cp').textContent = fmt(cp);
+
+    // 同步更新主舞台与头像的来福当前大境界形态与灵气光环！
+    const heroSprite = $('hero-sprite');
+    if (heroSprite && heroSprite.getAttribute('src') !== form.img) {
+      heroSprite.src = form.img;
+    }
+    if (heroSprite) {
+      heroSprite.style.filter = form.stage > 0
+        ? `drop-shadow(0 0 ${6 + form.stage * 4}px ${form.glow}) drop-shadow(0 6px 10px rgba(0,0,0,0.4))`
+        : 'drop-shadow(0 6px 10px rgba(0,0,0,0.35))';
+    }
+    const avatarImg = $('hud-avatar-img');
+    if (avatarImg && avatarImg.getAttribute('src') !== form.img) {
+      avatarImg.src = form.img;
+    }
+
     if (cp > lastRenderedCP && lastRenderedCP > 0) {
       const cpEl = $('hud-cp');
       cpEl.classList.remove('pop');
@@ -2362,10 +2484,21 @@
 
   function bindDebugPanel() {
     $('btn-debug-open').onclick = () => $('debug-modal').classList.remove('hidden');
+    $('btn-dbg-evolve').onclick = () => {
+      $('debug-modal').classList.add('hidden');
+      const curForm = GAME_DATA.getHeroForm(state.level);
+      const nextStageIdx = (curForm.stage + 1) % GAME_DATA.HERO_FORMS.length;
+      const targetForm = GAME_DATA.HERO_FORMS[nextStageIdx];
+      state.level = Math.max(targetForm.minLv, nextStageIdx === 0 ? 1 : targetForm.minLv);
+      state.heroStage = targetForm.stage;
+      saveState();
+      triggerEvolutionCinema(curForm, targetForm);
+    };
     $('btn-dbg-lv5').onclick = () => {
       state.level += 5;
       SFX.levelUp();
       $('debug-modal').classList.add('hidden');
+      checkHeroEvolution();
       checkNewUnlocks();
       saveState();
       renderAll();

@@ -542,6 +542,50 @@ const GAME_DATA = (() => {
     gear: `<svg class="ui-svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.5V6.5M12 17.5V19.5M4.5 12H6.5M17.5 12H19.5M6.7 6.7L8.1 8.1M15.9 15.9L17.3 17.3M17.3 6.7L15.9 8.1M8.1 15.9L6.7 17.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`
   };
 
+  // 来福 4 大境界化形形态表（随等级自动进化，触发全屏化形特效并永久放大全属性）
+  const HERO_FORMS = [
+    {
+      stage: 0, minLv: 1, realmTag: '炼气期',
+      name: '炼气幼犬 · 来福',
+      img: 'assets/laifu_hero.png',
+      color: '#34d399', glow: 'rgba(52,211,153,0.65)', tier: 1,
+      statMult: 1.0,
+      desc: '初踏仙途的焦糖卷毛小泰迪，怀揣金骨头项圈与翡翠玉斧开始砍树修仙！'
+    },
+    {
+      stage: 1, minLv: 13, realmTag: '筑基期',
+      name: '筑基雷韵 · 灵犬来福',
+      img: 'assets/laifu_stage2.png',
+      color: '#38bdf8', glow: 'rgba(56,189,248,0.8)', tier: 2,
+      statMult: 1.25,
+      desc: '体态更加修长敏捷，卷毛泛出青蓝灵光挑染，长出飘逸流云灵尾，手执雷纹神斧！'
+    },
+    {
+      stage: 2, minLv: 25, realmTag: '金丹期',
+      name: '金丹觉醒 · 焰鬃来福',
+      img: 'assets/laifu_stage3.png',
+      color: '#fbbf24', glow: 'rgba(251,191,36,0.9)', tier: 2,
+      statMult: 1.60,
+      desc: '觉醒上古瑞兽血脉！颈生赤金流火卷毛狮鬃、额现发光金玉小龙角，举起焚天炎龙斧！'
+    },
+    {
+      stage: 3, minLv: 37, realmTag: '元婴飞升',
+      name: '鸿蒙仙帝 · 圣兽来福',
+      img: 'assets/laifu_stage4.png',
+      color: '#fb7185', glow: 'rgba(251,113,133,0.98)', tier: 3,
+      statMult: 2.20,
+      desc: '渡劫飞升彻底化圣！周身星辉流转、舒展璀璨星河仙翼、胸前金骨化混沌神玉，执鸿蒙开天斧！'
+    }
+  ];
+
+  function getHeroForm(lv) {
+    let cur = HERO_FORMS[0];
+    for (const f of HERO_FORMS) {
+      if (lv >= f.minLv) cur = f;
+    }
+    return cur;
+  }
+
   return {
     RARITIES,
     SLOTS,
@@ -557,9 +601,11 @@ const GAME_DATA = (() => {
     UNLOCKS,
     DUNGEONS,
     ACHIEVEMENTS,
+    HERO_FORMS,
     ICONS,
     expForLevel,
     getRealmName,
+    getHeroForm,
     calcCombatPower,
     generateGear,
     getStageBoss,
