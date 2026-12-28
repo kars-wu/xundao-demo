@@ -688,7 +688,7 @@
       <section class="char-status-card">
         <div class="cs-top">
           <div class="cs-hero-box">
-            <img src="assets/hero_cut.png" alt="主角" />
+            <img src="assets/laifu_hero.png" alt="主角" />
             <div class="cs-hero-meta">
               <div class="cs-realm"><b>来福</b> · Lv.${state.level} ${GAME_DATA.getRealmName(state.level)}</div>
               <div class="cs-cp">总战力 <b>${fmt(getPlayerCP())}</b></div>
@@ -901,7 +901,7 @@
       mode: 'arena',
       title: `🏆 斗法竞技 · 挑战第 ${opp.rank} 名 ${opp.name}`,
       enemyName: opp.name,
-      enemyImg: 'assets/hero_cut.png',
+      enemyImg: 'assets/laifu_hero.png',
       enemyFlip: true,
       enemyStats: opp.stats,
       enemyCp: opp.cp,
@@ -1032,7 +1032,7 @@
       if (isHeroUlt) {
         pRage = 0;
         SFX.heroUltimate();
-        showBattleCutin('assets/hero_cut.png', '开天裂地斩！', '⚡ 来福怒气奥义', '#fde047');
+        showBattleCutin('assets/laifu_hero.png', '开天裂地斩！', '⚡ 来福怒气奥义', '#fde047');
       }
 
       atkEl.classList.remove('lunge-right', 'lunge-left');
