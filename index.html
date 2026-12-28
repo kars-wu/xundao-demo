@@ -46,16 +46,19 @@
         </div>
       </header>
 
-      <!-- 左上角纵向功能挂件（背包 / 挂机 / 任务成就，纯图标+文字） -->
+      <!-- 左上角纵向功能挂件（背包 / 挂机 / 宗门 / 功法 / 任务，纯图标+文字） -->
       <aside class="side-dock left">
         <button class="dock-orb" id="btn-bag" title="人物状态与储物背包"></button>
         <button class="dock-orb" id="btn-afk-chest" title="领取离线/挂机收益"></button>
+        <button class="dock-orb" id="btn-sect" title="宗门心法与必杀技"></button>
+        <button class="dock-orb" id="btn-manual" title="藏经功法阁与秘籍升级"></button>
         <button class="dock-orb" id="btn-tasks" title="任务、成就与解锁路线"></button>
       </aside>
 
-      <!-- 右上角纵向功能挂件（历练 / 灵兽 / 秘境 / 斗法，纯图标+文字） -->
+      <!-- 右上角纵向功能挂件（历练 / 队伍 / 召唤 / 秘境 / 斗法，纯图标+文字） -->
       <aside class="side-dock right">
         <button class="dock-orb" id="btn-stage" title="主线历练闯关"></button>
+        <button class="dock-orb" id="btn-team" title="出战队伍：统一管理灵兽、道侣与羁绊"></button>
         <button class="dock-orb" id="btn-gacha" title="灵兽十连召唤池"></button>
         <button class="dock-orb" id="btn-dungeon" title="秘境资源副本"></button>
         <button class="dock-orb" id="btn-arena" title="全服斗法竞技场"></button>
@@ -179,6 +182,56 @@
     <div class="overlay hidden" id="unlock-modal">
       <div class="sheet-card unlock-sheet">
         <div class="sheet-body" id="unlock-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 宗门心法与必杀技弹窗 (Lv.4，横排 3 选 1) -->
+    <div class="overlay hidden" id="sect-modal">
+      <div class="sheet-card sect-sheet">
+        <div class="sheet-header">
+          <h3>仙门三选一 · 心法奥义</h3>
+          <button class="close-btn" data-close="sect-modal">✕</button>
+        </div>
+        <div class="sheet-body sect-body" id="sect-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 统一出战队伍弹窗（同时管理：护法灵兽 + 同行道侣 + 羁绊共鸣） -->
+    <div class="overlay hidden" id="team-modal">
+      <div class="sheet-card team-sheet">
+        <div class="sheet-header">
+          <h3>出战队伍</h3>
+          <div class="gacha-head-right">
+            <span class="bag-cap-pill" id="comp-dual-pill">双修 3/3</span>
+            <button class="close-btn" data-close="team-modal">✕</button>
+          </div>
+        </div>
+        <div class="sheet-body team-body" id="team-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 道侣奇遇邂逅弹窗 -->
+    <div class="overlay hidden" id="encounter-modal">
+      <div class="sheet-card encounter-sheet">
+        <div class="sheet-body" id="encounter-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- 藏经功法阁 · 秘籍与技能升级弹窗 (Lv.7，极简双页签：我的功法 / 藏经参悟) -->
+    <div class="overlay hidden" id="manual-modal">
+      <div class="sheet-card">
+        <div class="sheet-header">
+          <h3>藏经功法阁</h3>
+          <div class="gacha-head-right">
+            <span class="bag-cap-pill" id="manual-shards-pill">残页 0</span>
+            <button class="close-btn" data-close="manual-modal">✕</button>
+          </div>
+        </div>
+        <div class="gacha-tabs">
+          <button class="g-tab active" id="tab-manual-equip">我的功法</button>
+          <button class="g-tab" id="tab-manual-draw">藏经参悟</button>
+        </div>
+        <div class="sheet-body" id="manual-modal-body"></div>
       </div>
     </div>
 
@@ -334,7 +387,9 @@
           <p class="debug-desc">快速测试各等级解锁节点、来福大境界化形进化、UR 碎屏抽卡、副本与竞技场：</p>
           <button class="btn-warn" id="btn-dbg-evolve">✨ 触发来福【下一大阶化形进化】演出</button>
           <button class="btn-primary" id="btn-dbg-lv5">⬆️ 角色立即升 5 级（触发解锁庆典）</button>
-          <button class="btn-primary" id="btn-dbg-unlock-all">🔓 一键解锁全部玩法（抽卡/副本/斗法）</button>
+          <button class="btn-primary" id="btn-dbg-unlock-all">🔓 一键解锁全部玩法（宗门/抽卡/道侣/功法/副本/斗法）</button>
+          <button class="btn-warn" id="btn-dbg-encounter">🌸 立即触发【道侣仙缘奇遇】</button>
+          <button class="btn-secondary" id="btn-dbg-manuals">📜 参悟全套 8 本秘籍（Lv.2 + 10残页）</button>
           <button class="btn-warn" id="btn-dbg-ur-pull">🐲 直接体验【UR 鸿蒙十连】碎屏演出</button>
           <button class="btn-secondary" id="btn-dbg-peaches">🍑 发放 +100 仙桃</button>
           <button class="btn-secondary" id="btn-dbg-stones">💎 发放 +3,000 灵石</button>

@@ -577,6 +577,80 @@ const BATTLE_VFX = (() => {
     startLoop();
   }
 
+  // 秘籍 & 宗门专属差异化战斗特效（9 种独立 Canvas 视觉演出）
+  function manualSkill(vfxType, color = '#38bdf8') {
+    if (!canvas) return;
+    resize();
+    const hx = w * 0.24;
+    const bx = w * 0.76;
+    const cy = h * 0.50;
+
+    if (vfxType === 'lotus_swords') {
+      for (let i = 0; i < 6; i++) {
+        const angleOff = (i - 2.5) * 26;
+        effects.push({
+          kind: 'lotus_blade',
+          sx: hx + 10, sy: cy + angleOff * 0.85,
+          tx: bx, ty: cy + angleOff * 0.25,
+          color: i % 2 === 0 ? '#38bdf8' : '#7dd3fc',
+          progress: -i * 0.08
+        });
+      }
+      effects.push({ kind: 'ring_burst', x: bx, y: cy, r: 8, maxR: 78, color: '#38bdf8', life: 1.0, petals: true });
+      spawnSparks(bx, cy, '#38bdf8', 32, true);
+    } else if (vfxType === 'sky_thunder') {
+      for (let k = -1; k <= 1; k++) {
+        const tx = bx + k * 24;
+        const pts = [{ x: tx + (Math.random() - 0.5) * 26, y: 0 }];
+        for (let s = 1; s <= 6; s++) pts.push({ x: tx + (Math.random() - 0.5) * 30, y: (cy / 6) * s });
+        effects.push({ kind: 'lightning', pts, x: tx, y: cy, color: k === 0 ? '#fbbf24' : '#c084fc', life: 1.0 });
+      }
+      spawnSparks(bx, cy, '#fde047', 42, true);
+    } else if (vfxType === 'fire_palm') {
+      effects.push({ kind: 'fire_palm', sx: hx + 25, tx: bx, y: cy, color: '#fb923c', progress: 0 });
+      effects.push({ kind: 'blast', x: bx, y: cy, r: 12, maxR: 105, color: '#f97316', life: 1.0 });
+      effects.push({ kind: 'ring_burst', x: bx, y: cy, r: 14, maxR: 96, color: '#fde047', life: 1.0 });
+      spawnSparks(bx, cy, '#fb923c', 38, true);
+    } else if (vfxType === 'longevity_ring') {
+      effects.push({ kind: 'pillar', x: hx, color: '#34d399', life: 1.0 });
+      effects.push({ kind: 'ring_burst', x: hx, y: cy, r: 10, maxR: 76, color: '#6ee7b7', life: 1.0, petals: true });
+      effects.push({ kind: 'ring_burst', x: hx, y: cy, r: 4, maxR: 54, color: '#fde68a', life: 1.0 });
+      spawnSparks(hx, cy, '#34d399', 30, true);
+    } else if (vfxType === 'diamond_shield') {
+      effects.push({ kind: 'hex_shield', x: hx, y: cy, color: '#fbbf24', life: 1.0 });
+      spawnSparks(hx, cy, '#fde68a', 14, false);
+    } else if (vfxType === 'wind_step') {
+      for (let i = 0; i < 3; i++) {
+        effects.push({ kind: 'ring_burst', x: hx + (i - 1) * 18, y: cy + (i - 1) * 6, r: 6, maxR: 48, color: '#2dd4bf', life: 0.9 - i * 0.15 });
+      }
+      spawnSparks(hx, cy, '#5eead4', 16, false);
+    } else if (vfxType === 'blood_siphon') {
+      for (let i = 0; i < 6; i++) {
+        effects.push({
+          kind: 'siphon_orb',
+          sx: bx, sy: cy + (Math.random() - 0.5) * 30,
+          cx: (hx + bx) * 0.5, cy: cy - 45 - Math.random() * 40,
+          tx: hx, ty: cy,
+          color: i % 2 === 0 ? '#fb7185' : '#e11d48',
+          progress: -i * 0.08
+        });
+      }
+    } else if (vfxType === 'chaos_vortex') {
+      effects.push({ kind: 'blast', x: bx, y: cy, r: 14, maxR: 120, color: '#e879f9', life: 1.0 });
+      effects.push({ kind: 'ring_burst', x: bx, y: cy, r: 10, maxR: 110, color: '#fde047', life: 1.0, petals: true });
+      effects.push({ kind: 'ring_burst', x: hx, y: cy, r: 8, maxR: 72, color: '#c084fc', life: 1.0 });
+      spawnSparks(bx, cy, '#f0abfc', 44, true);
+    } else if (vfxType === 'hehuan_charm') {
+      effects.push({ kind: 'charm_hearts', x: bx, y: cy, color: '#f472b6', life: 1.0 });
+      effects.push({ kind: 'pillar', x: hx, color: '#f472b6', life: 0.9 });
+      spawnSparks(bx, cy, '#f472b6', 36, true);
+    } else {
+      effects.push({ kind: 'blast', x: bx, y: cy, r: 10, maxR: 92, color, life: 1.0 });
+      spawnSparks(bx, cy, color, 28, true);
+    }
+    startLoop();
+  }
+
   function startLoop() {
     if (rafId) return;
     rafId = requestAnimationFrame(tick);
@@ -667,6 +741,144 @@ const BATTLE_VFX = (() => {
         ctx.fillStyle = g;
         ctx.fillRect(e.x - pw, 0, pw * 2, h);
         ctx.restore();
+      } else if (e.kind === 'lotus_blade') {
+        e.progress += 0.12;
+        if (e.progress >= 1) { effects.splice(i, 1); continue; }
+        if (e.progress < 0) continue;
+        const x = e.sx + (e.tx - e.sx) * e.progress;
+        const y = e.sy + (e.ty - e.sy) * e.progress;
+        const ang = Math.atan2(e.ty - e.sy, e.tx - e.sx);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(ang);
+        ctx.globalAlpha = 1 - Math.max(0, (e.progress - 0.72) / 0.28);
+        ctx.fillStyle = e.color;
+        ctx.shadowBlur = 14;
+        ctx.shadowColor = e.color;
+        ctx.beginPath();
+        ctx.moveTo(22, 0);
+        ctx.lineTo(-4, -5);
+        ctx.lineTo(-18, 0);
+        ctx.lineTo(-4, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-10, -1.2, 26, 2.4);
+        ctx.restore();
+      } else if (e.kind === 'fire_palm') {
+        e.progress += 0.10;
+        if (e.progress >= 1) { effects.splice(i, 1); continue; }
+        const x = e.sx + (e.tx - e.sx) * e.progress;
+        const sc = 0.65 + e.progress * 0.95;
+        ctx.save();
+        ctx.translate(x, e.y);
+        ctx.scale(sc, sc);
+        ctx.globalAlpha = 1 - Math.max(0, (e.progress - 0.65) / 0.35);
+        ctx.strokeStyle = e.color;
+        ctx.fillStyle = 'rgba(251,146,60,0.45)';
+        ctx.lineWidth = 3;
+        ctx.shadowBlur = 22;
+        ctx.shadowColor = '#f97316';
+        ctx.beginPath();
+        ctx.arc(0, 6, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        for (let f = -2; f <= 2; f++) {
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(f * 8 - 3, -24 + Math.abs(f) * 3, 6, 18, 3);
+          else ctx.rect(f * 8 - 3, -24 + Math.abs(f) * 3, 6, 18);
+          ctx.fillStyle = '#fef08a';
+          ctx.fill();
+        }
+        ctx.restore();
+      } else if (e.kind === 'ring_burst') {
+        e.life -= 0.055;
+        if (e.life <= 0) { effects.splice(i, 1); continue; }
+        const r = e.r + (e.maxR - e.r) * (1 - e.life);
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.globalAlpha = e.life * 0.9;
+        ctx.strokeStyle = e.color;
+        ctx.lineWidth = 3.5 * e.life;
+        ctx.shadowBlur = 16;
+        ctx.shadowColor = e.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+        if (e.petals) {
+          ctx.rotate((1 - e.life) * 2.4);
+          for (let p = 0; p < 6; p++) {
+            const a = (Math.PI * 2 * p) / 6;
+            ctx.beginPath();
+            ctx.ellipse(Math.cos(a) * r * 0.68, Math.sin(a) * r * 0.68, 9 * e.life, 4 * e.life, a, 0, Math.PI * 2);
+            ctx.fillStyle = e.color;
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      } else if (e.kind === 'hex_shield') {
+        e.life -= 0.06;
+        if (e.life <= 0) { effects.splice(i, 1); continue; }
+        const r = 46 + (1 - e.life) * 14;
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.globalAlpha = e.life * 0.88;
+        ctx.strokeStyle = e.color;
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+        ctx.lineWidth = 3.2;
+        ctx.shadowBlur = 18;
+        ctx.shadowColor = e.color;
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (Math.PI / 3) * k - Math.PI / 6;
+          const px = Math.cos(a) * r, py = Math.sin(a) * r;
+          k === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      } else if (e.kind === 'siphon_orb') {
+        e.progress += 0.075;
+        if (e.progress >= 1) { effects.splice(i, 1); continue; }
+        if (e.progress < 0) continue;
+        const t = e.progress;
+        const mt = 1 - t;
+        const x = mt * mt * e.sx + 2 * mt * t * e.cx + t * t * e.tx;
+        const y = mt * mt * e.sy + 2 * mt * t * e.cy + t * t * e.ty;
+        ctx.save();
+        ctx.fillStyle = e.color;
+        ctx.shadowBlur = 14;
+        ctx.shadowColor = e.color;
+        ctx.beginPath();
+        ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (e.kind === 'charm_hearts') {
+        e.life -= 0.045;
+        if (e.life <= 0) { effects.splice(i, 1); continue; }
+        ctx.save();
+        ctx.globalAlpha = e.life;
+        ctx.fillStyle = e.color;
+        ctx.shadowBlur = 16;
+        ctx.shadowColor = '#ec4899';
+        for (let k = 0; k < 7; k++) {
+          const a = (Math.PI * 2 * k) / 7 + (1 - e.life) * 2.2;
+          const dist = 14 + (1 - e.life) * 68;
+          const hx = e.x + Math.cos(a) * dist;
+          const hy = e.y + Math.sin(a) * dist - (1 - e.life) * 16;
+          const sz = (7 + (k % 3) * 2.5) * e.life;
+          ctx.beginPath();
+          ctx.moveTo(hx, hy + sz * 0.35);
+          ctx.bezierCurveTo(hx - sz, hy - sz * 0.4, hx - sz * 0.5, hy - sz * 1.1, hx, hy - sz * 0.45);
+          ctx.bezierCurveTo(hx + sz * 0.5, hy - sz * 1.1, hx + sz, hy - sz * 0.4, hx, hy + sz * 0.35);
+          ctx.fill();
+        }
+        ctx.restore();
       }
     }
 
@@ -695,5 +907,5 @@ const BATTLE_VFX = (() => {
     }
   }
 
-  return { init, resize, slash, beastUltimate, stop };
+  return { init, resize, slash, beastUltimate, manualSkill, stop };
 })();

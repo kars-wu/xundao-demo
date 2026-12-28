@@ -1094,17 +1094,17 @@ body {
   z-index: 15;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 .side-dock.left {
-  left: 14px;
-  top: 76px;
+  left: 12px;
+  top: 70px;
 }
 
 .side-dock.right {
-  right: 14px;
-  top: 76px;
+  right: 12px;
+  top: 70px;
 }
 
 .dock-orb {
@@ -1114,7 +1114,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   cursor: pointer;
   color: #f8fafc;
   transition: transform 0.12s ease;
@@ -1130,8 +1130,8 @@ body {
 
 .do-icon-wrap {
   position: relative;
-  width: 34px;
-  height: 32px;
+  width: 32px;
+  height: 29px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1139,8 +1139,8 @@ body {
 }
 
 .do-icon-wrap .ui-svg {
-  width: 28px;
-  height: 28px;
+  width: 25px;
+  height: 25px;
 }
 
 .do-pill {
@@ -1427,6 +1427,18 @@ body {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.ci-art.ci-svg-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  background: radial-gradient(circle, rgba(30, 41, 59, 0.95), rgba(8, 12, 22, 0.98));
+}
+.ci-art.ci-svg-art svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .ci-sub {
@@ -3109,3 +3121,1103 @@ body {
   margin-top: 4px;
   padding: 11px 12px;
 }
+
+/* ==================== 人物标签 / 战斗掉落提示 ==================== */
+.cs-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 3px;
+}
+.cs-tag {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(15, 23, 42, 0.65);
+}
+.cs-tag.gold {
+  color: #fde047;
+  border-color: rgba(253, 224, 71, 0.55);
+}
+.res-bonus-note {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f9a8d4;
+  background: rgba(236, 72, 153, 0.12);
+  border: 1px solid rgba(244, 114, 182, 0.35);
+  padding: 5px 10px;
+  border-radius: 10px;
+}
+
+/* ==================== 宗门系统 ==================== */
+.sect-current-card {
+  --sc-color: #38bdf8;
+  background: radial-gradient(circle at 20% 0%, rgba(56, 189, 248, 0.16), rgba(10, 17, 24, 0.88) 70%);
+  border: 1px solid var(--sc-color);
+  border-radius: 14px;
+  padding: 11px 12px;
+  margin-bottom: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.scc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+}
+.scc-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #e2e8f0;
+  margin-right: 6px;
+}
+.scc-lv {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fde047;
+}
+.scc-ult-name {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fef3c7;
+}
+.scc-ult-desc {
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+.scc-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+}
+.scc-bond-tip {
+  font-size: 10px;
+  color: #94a3b8;
+  flex: 1;
+}
+.scc-up-btn {
+  padding: 6px 12px;
+  flex-shrink: 0;
+}
+.scc-up-btn span { font-size: 11px; }
+.sect-empty-tip {
+  font-size: 12px;
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  border-radius: 12px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  line-height: 1.45;
+}
+.sect-body {
+  padding: 12px 11px 14px;
+}
+.sect-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+  align-items: stretch;
+}
+.sect-card-3 {
+  position: relative;
+  --sc-color: #94a3b8;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(10, 16, 24, 0.85));
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-top: 2.5px solid var(--sc-color);
+  border-radius: 14px;
+  padding: 11px 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  transition: transform 0.12s, box-shadow 0.2s, border-color 0.2s;
+}
+.sect-card-3.meme {
+  background: radial-gradient(circle at 50% 0%, rgba(244, 114, 182, 0.22), rgba(16, 12, 26, 0.9) 70%);
+  border-color: rgba(244, 114, 182, 0.45);
+  box-shadow: 0 4px 16px rgba(236, 72, 153, 0.2);
+}
+.sect-card-3.joined {
+  border-color: var(--sc-color);
+  box-shadow: 0 0 16px rgba(255, 255, 255, 0.12), inset 0 0 12px rgba(255, 255, 255, 0.06);
+}
+.sc3-hot {
+  position: absolute;
+  top: -8px;
+  right: 5px;
+  font-size: 9px;
+  font-weight: 900;
+  color: #fff;
+  background: linear-gradient(135deg, #ec4899, #f43f5e);
+  padding: 1px 6px;
+  border-radius: 99px;
+  box-shadow: 0 2px 6px rgba(236, 72, 153, 0.55);
+}
+.sc3-seal {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1.5px solid var(--sc-color);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.14), rgba(8, 12, 20, 0.9));
+  color: var(--sc-color);
+  font-size: 16px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.45);
+}
+.sc3-name {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+}
+.sc3-tag {
+  font-size: 9px;
+  font-weight: 700;
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.09);
+  padding: 1px 6px;
+  border-radius: 99px;
+}
+.sc3-stats {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 8px;
+  padding: 5px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+.sc3-stat {
+  font-size: 10px;
+  color: #f1f5f9;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.sc3-ult {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 2px;
+}
+.sc3-ult small { font-size: 9px; color: #94a3b8; }
+.sc3-ult b { font-size: 10px; color: #fde68a; }
+.sc3-syn {
+  font-size: 9px;
+  color: #cbd5e1;
+  opacity: 0.88;
+}
+.sc3-btn {
+  width: 100%;
+  margin-top: auto;
+  padding: 6px 4px;
+  border-radius: 10px;
+}
+.sc3-btn span { font-size: 11px; }
+.sc3-btn:disabled { opacity: 0.55; cursor: default; }
+
+/* ==================== 统一出战队伍面板（护法灵兽 + 同行道侣 + 羁绊） ==================== */
+.team-sheet {
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+}
+.team-body {
+  padding: 12px 13px 14px;
+}
+.team-formation-card {
+  background: radial-gradient(circle at 50% 0%, rgba(251, 191, 36, 0.12), rgba(9, 15, 24, 0.92) 72%);
+  border: 1px solid rgba(251, 211, 118, 0.34);
+  border-radius: 15px;
+  padding: 10px 10px 11px;
+  margin-bottom: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.tf-meta-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #94a3b8;
+  padding: 0 2px 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.tf-groups {
+  display: grid;
+  grid-template-columns: 1fr 1px 1fr;
+  gap: 8px;
+  align-items: stretch;
+}
+.tf-divider {
+  background: rgba(255, 255, 255, 0.1);
+  margin: 4px 0;
+}
+.tf-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tf-group-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  color: #cbd5e1;
+  text-align: center;
+  letter-spacing: 0.4px;
+}
+.tf-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.tf-slot {
+  position: relative;
+  --tf-color: #fde047;
+  aspect-ratio: 1 / 1.05;
+  border-radius: 11px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+.tf-slot:active { transform: scale(0.94); }
+.tf-slot.empty {
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.025);
+  color: #64748b;
+}
+.tf-slot.empty span { font-size: 16px; color: rgba(251, 211, 118, 0.55); line-height: 1; }
+.tf-slot.empty small { font-size: 9px; margin-top: 2px; }
+.tf-slot.filled {
+  border: 1.5px solid var(--tf-color);
+  background: #0b1220;
+}
+.tf-slot.filled img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+}
+.tf-badge {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-size: 8px;
+  font-weight: 900;
+  background: rgba(6, 10, 18, 0.78);
+  padding: 0 4px;
+  border-radius: 99px;
+}
+.tf-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  font-size: 9px;
+  font-weight: 800;
+  color: #fff;
+  text-align: center;
+  padding: 6px 2px 2px;
+  background: linear-gradient(180deg, transparent, rgba(6, 10, 18, 0.92));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-subtabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.ts-tab {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 7px 4px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.ts-tab.active {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.58);
+  background: rgba(251, 191, 36, 0.13);
+}
+
+.team-empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 26px 12px;
+  border-radius: 13px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  color: #94a3b8;
+  font-size: 12px;
+  text-align: center;
+}
+
+.team-beast-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.tb-card {
+  position: relative;
+  --tb-color: #38bdf8;
+  aspect-ratio: 1 / 1.15;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px solid var(--tb-color);
+  background: #0d1420;
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+.tb-card:active { transform: scale(0.95); }
+.tb-card.deployed {
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.45);
+}
+.tb-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tb-top {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  right: 4px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.tb-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 14px 5px 4px;
+  background: linear-gradient(180deg, transparent, rgba(8, 12, 20, 0.94) 70%);
+  display: flex;
+  flex-direction: column;
+}
+.tb-foot b { font-size: 11px; line-height: 1.15; }
+.tb-foot small { font-size: 9px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.codex-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: #94a3b8;
+  margin-bottom: 10px;
+}
+
+/* ==================== 道侣奇遇与羁绊系统 ==================== */
+.comp-formation-panel {
+  background: radial-gradient(circle at 20% 0%, rgba(244, 114, 182, 0.14), rgba(10, 16, 26, 0.88) 72%);
+  border: 1px solid rgba(244, 114, 182, 0.34);
+  border-radius: 15px;
+  padding: 10px 10px 10px;
+  margin-bottom: 14px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.cfp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+.cfp-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fce7f3;
+  letter-spacing: 0.4px;
+}
+.cfp-bond-link {
+  border: none;
+  background: rgba(253, 224, 71, 0.12);
+  color: #fde68a;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 99px;
+  cursor: pointer;
+}
+.comp-slots-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.comp-gallery-divider {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0 2px 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+.comp-gallery-divider span {
+  font-size: 12px;
+  font-weight: 800;
+  color: #e2e8f0;
+  letter-spacing: 0.5px;
+}
+.comp-gallery-divider small {
+  font-size: 11px;
+  color: #94a3b8;
+}
+.comp-slot {
+  border-radius: 13px;
+  padding: 7px 9px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  cursor: pointer;
+}
+.comp-slot.empty {
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 11px;
+  color: #94a3b8;
+}
+.comp-slot.empty small { font-size: 9px; color: #64748b; }
+.comp-slot.filled {
+  position: relative;
+  border: 1px solid rgba(244, 114, 182, 0.55);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.06), rgba(10, 15, 24, 0.86));
+}
+.cs-ava {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+}
+.cs-ava img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cs-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cs-txt b { font-size: 12px; }
+.cs-txt small { font-size: 10px; color: #94a3b8; }
+
+.comp-footer-hint {
+  margin-top: 10px;
+  text-align: center;
+  font-size: 10px;
+  color: #64748b;
+}
+
+/* 2 列高清全图道侣立绘卡片墙 */
+.comp-portrait-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.comp-portrait-card {
+  position: relative;
+  --cc-color: #f472b6;
+  aspect-ratio: 1 / 1.08;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  background: #0d1420;
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.2s;
+}
+.comp-portrait-card:active { transform: scale(0.96); }
+.comp-portrait-card.owned { border-color: var(--cc-color); }
+.comp-portrait-card.active {
+  box-shadow: 0 0 18px rgba(244, 114, 182, 0.4), inset 0 0 0 1px var(--cc-color);
+}
+.comp-portrait-card.locked .cpc-art {
+  filter: grayscale(0.75) brightness(0.55);
+}
+.cpc-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+}
+.cpc-top {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  right: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.cpc-lv {
+  font-size: 10px;
+  font-weight: 800;
+  color: #f8fafc;
+  background: rgba(8, 12, 20, 0.75);
+  padding: 1px 7px;
+  border-radius: 99px;
+  backdrop-filter: blur(4px);
+}
+.cpc-on {
+  font-size: 9px;
+  font-weight: 900;
+  color: #062c1e;
+  background: linear-gradient(135deg, #6ee7b7, #34d399);
+  padding: 1px 6px;
+  border-radius: 99px;
+}
+.cpc-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 20px 8px 7px;
+  background: linear-gradient(180deg, transparent 0%, rgba(8, 12, 20, 0.88) 60%, rgba(8, 12, 20, 0.96) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.cpc-overlay b { font-size: 13px; text-shadow: 0 1px 4px #000; }
+.cpc-overlay small { font-size: 10px; color: #cbd5e1; }
+
+/* 道侣详情大立绘弹窗 */
+.comp-detail-sheet {
+  --cc-color: #f472b6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.cds-portrait {
+  width: 184px;
+  height: 184px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 2px solid var(--cc-color);
+  box-shadow: 0 0 28px rgba(0, 0, 0, 0.6), 0 0 18px rgba(244, 114, 182, 0.3);
+}
+.cds-portrait img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cds-story {
+  font-size: 12px;
+  color: #e2e8f0;
+  font-style: italic;
+  text-align: center;
+  line-height: 1.45;
+}
+.comp-detail-sheet .mds-box,
+.comp-detail-sheet .mds-actions {
+  width: 100%;
+}
+
+/* 羁绊行内小头像 */
+.bp-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.bp-avas {
+  display: flex;
+  flex-shrink: 0;
+}
+.bp-mini-ava {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+}
+.bp-mini-ava + .bp-mini-ava {
+  margin-left: -8px;
+}
+.bp-body { flex: 1; min-width: 0; }
+
+/* 奇遇大立绘 */
+.ec-portrait {
+  width: 176px;
+  height: 176px;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 2px solid var(--ec-color);
+  box-shadow: 0 0 32px rgba(244, 114, 182, 0.45);
+}
+.ec-portrait img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* 道侣双修按钮 & 仙侠双修演出浮层 */
+.cm-btn-pink {
+  border: 1px solid rgba(249, 168, 212, 0.72);
+  background: linear-gradient(135deg, rgba(236, 72, 153, 0.9), rgba(157, 23, 77, 0.94));
+  color: #fff1f2;
+  box-shadow: 0 6px 18px rgba(236, 72, 153, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+.cds-dual-btn {
+  width: 100%;
+  padding: 9px 10px;
+}
+.cds-dual-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.dual-stage {
+  --cc-color: #f472b6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 2px 2px;
+}
+.ds-pair {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 14px 8px;
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 50%, rgba(244, 114, 182, 0.22), rgba(10, 16, 28, 0.92) 72%);
+  border: 1px solid rgba(244, 114, 182, 0.35);
+}
+.ds-ava {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.ds-ava img {
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--cc-color);
+  background: rgba(8, 13, 22, 0.9);
+  box-shadow: 0 0 18px rgba(244, 114, 182, 0.4);
+}
+.ds-ava.hero img {
+  object-fit: contain;
+  border-color: #fde047;
+  box-shadow: 0 0 18px rgba(253, 224, 71, 0.4);
+}
+.ds-ava span {
+  font-size: 11px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+.ds-taiji {
+  font-size: 36px;
+  color: #fde047;
+  text-shadow: 0 0 18px #f472b6, 0 0 32px #fde047;
+  animation: spinCW 2.4s linear infinite;
+}
+.ds-taiji.crit {
+  color: #f9a8d4;
+  text-shadow: 0 0 22px #ec4899, 0 0 40px #fde047;
+}
+.ds-quote {
+  font-size: 12px;
+  color: #fce7f3;
+  text-align: center;
+  line-height: 1.5;
+  font-style: italic;
+}
+.ds-crit-tag {
+  font-size: 11px;
+  font-weight: 900;
+  color: #fef08a;
+  background: rgba(236, 72, 153, 0.24);
+  border: 1px solid rgba(249, 168, 212, 0.55);
+  padding: 2px 12px;
+  border-radius: 99px;
+}
+.ds-rewards {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 12px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.ds-rewards b { color: #fde68a; }
+
+.bond-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bond-pill {
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  opacity: 0.65;
+}
+.bond-pill.on {
+  opacity: 1;
+  background: rgba(251, 191, 36, 0.11);
+  border-color: rgba(253, 224, 71, 0.6);
+}
+.bp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: #f8fafc;
+}
+.bond-pill.on .bp-head b { color: #fde047; }
+.bp-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+.bond-pill.on .bp-tag {
+  background: rgba(253, 224, 71, 0.25);
+  color: #fef08a;
+  font-weight: 800;
+}
+.bp-desc { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
+
+/* 道侣奇遇邂逅弹窗 */
+.encounter-sheet {
+  border-color: rgba(244, 114, 182, 0.55);
+}
+.encounter-card {
+  --ec-color: #f472b6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 9px;
+}
+.ec-badge {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fbcfe8;
+  padding: 3px 12px;
+  border-radius: 99px;
+  background: rgba(236, 72, 153, 0.18);
+  border: 1px solid rgba(244, 114, 182, 0.45);
+}
+.ec-avatar {
+  width: 92px;
+  height: 92px;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 2px solid var(--ec-color);
+  box-shadow: 0 0 24px rgba(244, 114, 182, 0.4);
+}
+.ec-avatar svg { width: 100%; height: 100%; display: block; }
+.ec-name { font-size: 18px; font-weight: 900; }
+.ec-name small { font-size: 12px; color: #cbd5e1; font-weight: 600; }
+.ec-story {
+  font-size: 12px;
+  color: #e2e8f0;
+  font-style: italic;
+  line-height: 1.45;
+}
+.ec-meta {
+  width: 100%;
+  text-align: left;
+  font-size: 11px;
+  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.4;
+}
+.ec-actions {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 0.8fr 1.2fr;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+/* ==================== 藏经功法阁 · 极简双页签 + 单本详情浮层 ==================== */
+#info-modal {
+  z-index: 55;
+}
+
+.mslot-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.mslot {
+  position: relative;
+  --mc-color: #fde047;
+  border-radius: 13px;
+  padding: 9px 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 3px;
+  min-height: 82px;
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+.mslot:active { transform: scale(0.95); }
+.mslot.empty {
+  border: 1px dashed rgba(251, 211, 118, 0.24);
+  background: rgba(255, 255, 255, 0.025);
+  color: #64748b;
+  font-size: 10px;
+}
+.mslot-ring {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px dashed rgba(251, 211, 118, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: rgba(251, 211, 118, 0.65);
+}
+.mslot.filled {
+  border: 1px solid var(--mc-color);
+  background: radial-gradient(circle at 50% 15%, rgba(255, 255, 255, 0.11), rgba(10, 16, 26, 0.92) 72%);
+}
+.mslot-icon {
+  width: 34px;
+  height: 34px;
+}
+.mslot-icon svg { width: 100%; height: 100%; display: block; }
+.mslot.filled b { font-size: 11px; line-height: 1.15; }
+.mslot.filled small { font-size: 9px; color: #cbd5e1; }
+.mslot-x {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #cbd5e1;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
+}
+
+/* 2 列清爽典籍网格 */
+.man-book-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.man-book {
+  position: relative;
+  --mc-color: #94a3b8;
+  background: linear-gradient(155deg, rgba(22, 32, 46, 0.85), rgba(10, 15, 24, 0.94));
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 12px;
+  padding: 9px 9px 9px 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.12s;
+}
+.man-book:active { transform: scale(0.96); }
+.mb-spine {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--mc-color);
+  opacity: 0.45;
+}
+.man-book.owned .mb-spine { opacity: 0.95; }
+.man-book.locked { opacity: 0.52; }
+.man-book.equipped {
+  border-color: rgba(253, 224, 71, 0.58);
+  background: radial-gradient(circle at 85% 15%, rgba(251, 191, 36, 0.12), rgba(10, 16, 26, 0.95) 70%);
+}
+.mb-icon {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+.mb-icon svg { width: 100%; height: 100%; display: block; }
+.mb-txt { min-width: 0; flex: 1; }
+.mb-name {
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mb-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10px;
+  color: #94a3b8;
+  margin-top: 3px;
+}
+.mb-flag {
+  font-size: 9px;
+  font-weight: 800;
+  color: #cbd5e1;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.mb-flag.eq {
+  color: #1c1306;
+  background: linear-gradient(135deg, #fde047, #f59e0b);
+}
+
+/* 藏经参悟专属单聚焦页签 */
+.mdraw-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 18px 10px 10px;
+}
+.mdraw-emblem {
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(253, 224, 71, 0.55);
+  background: radial-gradient(circle, rgba(217, 119, 6, 0.25), rgba(10, 16, 26, 0.92));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 26px rgba(245, 158, 11, 0.25);
+}
+.mdraw-emblem .ui-svg { width: 34px; height: 34px; }
+.mdraw-title { font-size: 16px; font-weight: 900; color: #fef3c7; }
+.mdraw-sub { font-size: 12px; color: #cbd5e1; }
+.mdraw-sub b { color: #fde68a; }
+.mdraw-res {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12px;
+  color: #e2e8f0;
+}
+.mdraw-res.new {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  border-color: var(--mc-color);
+  background: rgba(255, 255, 255, 0.07);
+}
+.mdr-ic { width: 38px; height: 38px; flex-shrink: 0; }
+.mdr-ic svg { width: 100%; height: 100%; display: block; }
+.mdraw-res.new b { display: block; font-size: 13px; }
+.mdraw-res.new small { font-size: 10px; color: #cbd5e1; }
+.mdraw-btn { width: 100%; padding: 11px 12px; }
+.mdraw-hint { font-size: 11px; color: #64748b; }
+
+/* 单本秘籍详情浮层 */
+.man-detail-sheet {
+  --mc-color: #38bdf8;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mds-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mds-emblem {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  border: 1px solid var(--mc-color);
+  background: rgba(8, 13, 22, 0.9);
+  padding: 6px;
+  flex-shrink: 0;
+}
+.mds-emblem svg { width: 100%; height: 100%; display: block; }
+.mds-name { font-size: 16px; font-weight: 900; margin-bottom: 4px; }
+.mds-tags { display: flex; align-items: center; gap: 6px; }
+.mds-lv { font-size: 11px; color: #fde68a; font-weight: 700; }
+.mds-box {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mds-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #94a3b8;
+}
+.mds-desc {
+  font-size: 12px;
+  color: #e2e8f0;
+  line-height: 1.5;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.mds-actions {
+  display: grid;
+  grid-template-columns: 0.85fr 1.15fr;
+  gap: 8px;
+}
+.mds-btn { padding: 9px 10px; }
+.mds-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.mc-type {
+  font-size: 10px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+.mc-type.active { background: rgba(251, 113, 133, 0.2); color: #fda4af; }
+.mc-type.passive { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
