@@ -1,4 +1,6 @@
 .DS_Store
 generate_friday_assets.py
+generate_laifu_hero.py
+assets/laifu_raw.jpg
 assets/bg_summon.svg
 assets/beasts/*.svg

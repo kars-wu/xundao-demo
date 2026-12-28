@@ -690,7 +690,7 @@
           <div class="cs-hero-box">
             <img src="assets/hero_cut.png" alt="主角" />
             <div class="cs-hero-meta">
-              <div class="cs-realm"><b>Lv.${state.level}</b> ${GAME_DATA.getRealmName(state.level)}</div>
+              <div class="cs-realm"><b>来福</b> · Lv.${state.level} ${GAME_DATA.getRealmName(state.level)}</div>
               <div class="cs-cp">总战力 <b>${fmt(getPlayerCP())}</b></div>
             </div>
           </div>
@@ -964,7 +964,7 @@
     $('battle-overlay').classList.remove('hidden');
     $('battle-stage-title').textContent = cfg.title;
     $('battle-speed-btn').textContent = `${state.battleSpeed}x 倍速`;
-    $('battle-hero-cp').textContent = `道友 · 战力 ${fmt(getPlayerCP())}`;
+    $('battle-hero-cp').textContent = `来福 · 战力 ${fmt(getPlayerCP())}`;
     $('battle-boss-cp').textContent = `${cfg.enemyName} · ${fmt(cfg.enemyCp)}`;
     const bossImg = $('b-boss-img');
     bossImg.src = cfg.enemyImg;
@@ -1032,7 +1032,7 @@
       if (isHeroUlt) {
         pRage = 0;
         SFX.heroUltimate();
-        showBattleCutin('assets/hero_cut.png', '开天裂地斩！', '⚡ 道友怒气奥义', '#fde047');
+        showBattleCutin('assets/hero_cut.png', '开天裂地斩！', '⚡ 来福怒气奥义', '#fde047');
       }
 
       atkEl.classList.remove('lunge-right', 'lunge-left');
@@ -1042,7 +1042,7 @@
       if (!isHeroUlt && Math.random() * 100 < defStats.dodge) {
         SFX.dodge();
         spawnBattleNum(defSide, '闪避!', 'dodge');
-        addLog(`${attacker === 'hero' ? cfg.enemyName : '道友'}身法鬼魅，<span class="c-green">完美闪避</span>！`);
+        addLog(`${attacker === 'hero' ? cfg.enemyName : '来福'}身法鬼魅，<span class="c-green">完美闪避</span>！`);
         updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
         return;
       }
@@ -1082,7 +1082,7 @@
             spawnBattleNum('hero', `+${fmt(heal)}`, 'heal');
           }
         }
-        addLog(`道友${isHeroUlt ? '<span class="c-gold">【奥义·开天裂地斩】</span>' : (isCombo ? '<span class="c-blue">连击</span>' : '挥斧')}${(!isHeroUlt && isCrit) ? '<span class="c-gold">暴击</span>' : ''}造成 <b>${fmt(dmg)}</b> 伤害`);
+        addLog(`来福${isHeroUlt ? '<span class="c-gold">【奥义·开天裂地斩】</span>' : (isCombo ? '<span class="c-blue">连击</span>' : '挥斧')}${(!isHeroUlt && isCrit) ? '<span class="c-gold">暴击</span>' : ''}造成 <b>${fmt(dmg)}</b> 伤害`);
       } else {
         pHp = Math.max(0, pHp - dmg);
         pRage = Math.min(100, pRage + 25);
