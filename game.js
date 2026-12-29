@@ -17,6 +17,7 @@
       treeUpgradeEnd: 0,
       stageCleared: 0,
       totalChops: 0,
+      chopFever: 0,         // 鸿运狂热槽 (0~10，满 10 刀触发黄金必爆大高潮！)
       totalEquips: 0,
       pityCount: 0,
       questIdx: 0,
@@ -25,13 +26,20 @@
       beasts: {},
       deployedBeasts: [],
       sectId: null,         // 已加入宗门 ID
+      sectRank: 0,          // 宗门职阶 (0=外门, 1=内门, 2=真传, 3=长老, 4=圣子)
+      sectContrib: 0,       // 宗门贡献（砍树/战斗/双修自动获取）
+      sectBranch: null,     // 宗门专精分支 ID（内门解锁二选一）
+      sectStipendClaimed: false, // 今日宗门俸禄是否已领
       ultLevel: 1,          // 宗门必杀技等级 (1~10)
       companions: {},       // 已结识道侣 { [id]: { lv: 1 } }
       activeCompanions: [], // 当前同行道侣 (最多 2 位)
+      chattedCompanions: [], // 今日已传音闲谈的道侣 ID
       dualCultUsed: 0,      // 今日已双修次数（默认上限 3，合欢宗上限 5）
       totalDualCults: 0,    // 累计双修次数
       encounterCooldown: 0, // 奇遇冷却砍树次数
       pendingEncounter: null, // 待弹出的奇遇道侣 ID
+      eventCooldown: 0,     // 砍树随机事件冷却
+      pendingChopEvent: null, // 待弹出的砍树奇遇事件 ID
       manuals: {},          // 已获取秘籍 { [id]: { lv: 1 } }
       equippedManuals: [],  // 当前装配秘籍 (最多 3 本)
       manualShards: 0,      // 秘籍残页（研习升级消耗）
@@ -66,6 +74,7 @@
       lastTick: Date.now(),
       speedMult: 1,
       battleSpeed: 1,
+      battleAutoSkill: false,
       forceNextRarity: null
     };
   }
@@ -77,14 +86,18 @@
   let autoTimer = null;
   let battleActive = false;
   let battleTimeouts = [];
+  let battleManualAttackHook = null;
   let gachaTab = 'summon';
   let gachaFlipTimers = [];
   let cinemaSession = null;
   let pendingUnlockQueue = [];
   let inspectingBagUid = null;
   let manualTab = 'equip';
+  let selectedManualId = null;
   let lastManualDrawResult = null;
   let teamTab = 'beasts'; // 'beasts' | 'companions' | 'bonds'
+  let selectedCompId = null;
+  let sectTab = 'hall';   // 'hall' | 'choose'
 
   const $ = (id) => document.getElementById(id);
 
@@ -101,6 +114,7 @@
         deployedBeasts: Array.isArray(parsed.deployedBeasts) ? parsed.deployedBeasts : [],
         companions: parsed.companions || {},
         activeCompanions: Array.isArray(parsed.activeCompanions) ? parsed.activeCompanions : [],
+        chattedCompanions: Array.isArray(parsed.chattedCompanions) ? parsed.chattedCompanions : [],
         manuals: parsed.manuals || {},
         equippedManuals: Array.isArray(parsed.equippedManuals) ? parsed.equippedManuals : [],
         claimedUnlocks: Array.isArray(parsed.claimedUnlocks) ? parsed.claimedUnlocks : [],
@@ -232,12 +246,63 @@
   // ============================================================
   // 数值与羁绊计算引擎（统一 P(lv) 曲线 + 百分比协同，告别数值崩坏）
   // ============================================================
+  function getSectRankCfg() {
+    const idx = Math.max(0, Math.min(GAME_DATA.SECT_RANKS.length - 1, state.sectRank || 0));
+    return GAME_DATA.SECT_RANKS[idx];
+  }
+
+  function getSectBranchCfg() {
+    if (!state.sectId || !state.sectBranch || (state.sectRank || 0) < 1) return null;
+    const sect = GAME_DATA.SECTS.find(s => s.id === state.sectId);
+    if (!sect || !sect.branches) return null;
+    return sect.branches.find(b => b.id === state.sectBranch) || null;
+  }
+
+  function getActiveManualCombos() {
+    const eqSet = new Set(state.equippedManuals || []);
+    return (GAME_DATA.MANUAL_COMBOS || []).filter(c => c.req.every(id => eqSet.has(id)));
+  }
+
+  function getEquippedManualLv(mid) {
+    if (!(state.equippedManuals || []).includes(mid)) return 0;
+    return state.manuals[mid]?.lv || 0;
+  }
+
+  function addSectContrib(amount) {
+    if (!state.sectId || amount <= 0) return;
+    state.sectContrib = (state.sectContrib || 0) + amount;
+  }
+
   function getActiveBonds() {
     const activeSet = new Set(state.activeCompanions || []);
     return GAME_DATA.BONDS.filter((b) => {
       if (b.kind === 'sect' && state.sectId !== b.reqSect) return false;
       return b.reqCompanions.every(cid => activeSet.has(cid));
     });
+  }
+
+  // 统计装备词条流派共鸣（2件激活属性，4件激活战斗质变特效）
+  function getAffixSetState(equipMap = state.equipped) {
+    const counts = { crit: 0, combo: 0, dodge: 0, lifesteal: 0 };
+    Object.values(equipMap || {}).forEach((item) => {
+      if (!item || !item.affixes) return;
+      const seen = new Set();
+      item.affixes.forEach((a) => {
+        if (counts[a.key] !== undefined && !seen.has(a.key)) {
+          counts[a.key] += 1;
+          seen.add(a.key);
+        }
+      });
+    });
+    const activeT2 = [];
+    const activeT4 = [];
+    Object.keys(counts).forEach((k) => {
+      const cfg = GAME_DATA.AFFIX_SETS[k];
+      if (!cfg) return;
+      if (counts[k] >= 2) activeT2.push(cfg);
+      if (counts[k] >= 4) activeT4.push(cfg);
+    });
+    return { counts, activeT2, activeT4 };
   }
 
   function getPlayerStats() {
@@ -292,10 +357,14 @@
       applyBonus(cfg.passivePct, mult);
     });
 
-    // 3. 宗门心法加成
+    // 3. 宗门心法 + 职阶 + 专精分支加成
     if (state.sectId) {
       const sect = GAME_DATA.SECTS.find(s => s.id === state.sectId);
       if (sect) applyBonus(sect.bonus, 1.0);
+      const rankCfg = getSectRankCfg();
+      applyBonus({ atkPct: rankCfg.atkPct, hpPct: rankCfg.hpPct }, 1.0);
+      const branchCfg = getSectBranchCfg();
+      if (branchCfg) applyBonus(branchCfg.bonus, 1.0);
     }
 
     // 4. 道侣好感加成（同行 100%，已结识 30%，结契双修后额外 ×1.15）+ 羁绊激活加成
@@ -311,16 +380,22 @@
     });
     getActiveBonds().forEach(bond => applyBonus(bond.bonus, 1.0));
 
-    // 5. 秘籍功法加成（装配 100%，藏经阁收藏 30%）
+    // 5. 秘籍功法加成（装配 100%，藏经阁收藏 30%）+ 功法合击共鸣加成
     Object.entries(state.manuals || {}).forEach(([mid, info]) => {
       const m = GAME_DATA.MANUALS.find(x => x.id === mid);
       if (!m || !info) return;
       const isEquipped = (state.equippedManuals || []).includes(mid);
       applyBonus(m.passive(info.lv || 1), isEquipped ? 1.0 : 0.30);
     });
+    getActiveManualCombos().forEach(mc => applyBonus(mc.bonus, 1.0));
 
-    // 6. 来福当前大境界化形的全属性倍率
-    const form = GAME_DATA.getHeroForm(state.level);
+    // 5.5 装备词条流派 2 件共鸣加成
+    const affixSets = getAffixSetState();
+    affixSets.activeT2.forEach(s => applyBonus(s.t2.bonus, 1.0));
+    const activeEffects = new Set(affixSets.activeT4.map(s => s.t4.effect));
+
+    // 6. 来福当前已渡劫化形的大境界全属性倍率
+    const form = getCurrentHeroForm();
     const fm = form.statMult || 1.0;
 
     return {
@@ -335,7 +410,8 @@
       critDmg: Math.min(3.0, Math.round(pct.critDmg * 100) / 100),
       counterMult: Math.min(1.8, Math.round(pct.counterMult * 100) / 100),
       luckBonus: Math.round(pct.luckBonus * 10) / 10,
-      rageBonus: Math.min(24, Math.round(pct.rageBonus))
+      rageBonus: Math.min(24, Math.round(pct.rageBonus)),
+      setEffects: activeEffects
     };
   }
 
@@ -345,8 +421,10 @@
 
   function fmt(n) {
     n = Math.floor(n);
-    if (n >= 1000000) return (n / 1000000).toFixed(2) + 'M';
-    if (n >= 10000) return (n / 10000).toFixed(1) + '万';
+    const abs = Math.abs(n);
+    const sign = n < 0 ? '-' : '';
+    if (abs >= 100000000) return sign + (abs / 100000000).toFixed(2) + '亿';
+    if (abs >= 10000) return sign + (abs / 10000).toFixed(1) + '万';
     return n.toLocaleString();
   }
 
@@ -419,6 +497,10 @@
 
     state.peaches -= 1;
     state.totalChops += 1;
+    addSectContrib(2);
+    state.chopFever = (state.chopFever || 0) + 1;
+    const isFeverJackpot = state.chopFever >= 10;
+    if (isFeverJackpot) state.chopFever = 0;
     chopAnimating = true;
 
     SFX.chop();
@@ -453,11 +535,48 @@
       forceSlotId,
       forceRarity,
       pityCount: state.pityCount,
-      luckBonus: getPlayerStats().luckBonus
+      luckBonus: getPlayerStats().luckBonus + (isFeverJackpot ? 20 : 0)
     });
+
+    // 10 刀「鸿运狂热」大高潮：强行品质跃升 + 灵石修为烟花雨 + 返还 2 颗仙桃！
+    if (isFeverJackpot) {
+      const minFeverRar = Math.min(6, Math.max(2, Math.floor(state.treeLv * 0.55) + 1));
+      if (gear.rarityId < minFeverRar) {
+        const upgraded = GAME_DATA.generateGear({
+          playerLv: state.level,
+          treeLv: state.treeLv,
+          forceSlotId: gear.slotId,
+          forceRarity: minFeverRar
+        });
+        Object.assign(gear, upgraded);
+      }
+      const fStones = Math.round(65 * GAME_DATA.powerCurve(state.level));
+      const fExp = Math.round(GAME_DATA.expForLevel(state.level) * 0.22);
+      state.stones += fStones;
+      state.peaches += 2;
+      gainExp(fExp);
+      SFX.unlockFanfare();
+      triggerScreenShake(true);
+      spawnParticles(32, ['#fde047', '#fbbf24', '#fb7185', '#38bdf8', '#ffffff'], 58, 46);
+      spawnFloatingText(`🌟 鸿运天降！品质跃升 +${fmt(fStones)}灵石 +2仙桃`, '#fde047', 50, 22, true);
+    }
 
     if (gear.rarityId >= 3) state.pityCount = 0;
     else state.pityCount += 1;
+
+    // 砍树微爽点：福星暴击（概率额外赠灵石、修为，甚至返还本刀仙桃！）
+    const pStatsNow = getPlayerStats();
+    const luckyRate = 0.11 + (pStatsNow.luckBonus || 0) * 0.004;
+    if (state.totalChops > 3 && Math.random() < luckyRate) {
+      const bonusStones = Math.round(28 * GAME_DATA.powerCurve(state.level));
+      const bonusExp = Math.round(GAME_DATA.expForLevel(state.level) * 0.12);
+      const refundPeach = Math.random() < 0.35;
+      state.stones += bonusStones;
+      if (refundPeach) state.peaches += 1;
+      gainExp(bonusExp);
+      spawnParticles(14, ['#fde047', '#fbbf24', '#ffffff'], 66, 48);
+      spawnFloatingText(`✨ 福星暴击！+${fmt(bonusStones)}灵石${refundPeach ? ' · 返还仙桃' : ''}`, '#fde047', 50, 26, true);
+    }
 
     // 砍树触发道侣奇遇判定（Lv.6 解锁后，有未结识道侣时）
     if (isUnlocked('companion')) {
@@ -470,6 +589,16 @@
           state.pendingEncounter = picked.id;
           state.encounterCooldown = state.sectId === 'hehuan' ? 3 : 6;
         }
+      }
+    }
+
+    // 砍树随机奇遇事件（云游仙商 / 太古炼丹炉 / 上古秘境裂缝）
+    if (state.totalChops >= 4) {
+      if (state.eventCooldown > 0) state.eventCooldown -= 1;
+      else if (!state.pendingEncounter && !state.pendingChopEvent && Math.random() < 0.15) {
+        const ev = GAME_DATA.CHOP_EVENTS[Math.floor(Math.random() * GAME_DATA.CHOP_EVENTS.length)];
+        state.pendingChopEvent = ev.id;
+        state.eventCooldown = 8;
       }
     }
 
@@ -496,7 +625,7 @@
           decomposeItemObj(gear, true);
           saveState();
           renderAll();
-          if (state.pendingEncounter) {
+          if (state.pendingEncounter || state.pendingChopEvent) {
             stopAutoChop();
             checkPendingEncounter();
           }
@@ -545,18 +674,66 @@
   }
 
   // ============================================================
-  // 来福大境界化形 · 全屏进化演出系统
+  // 来福大境界渡劫试炼 · 全屏化形进化演出系统
   // ============================================================
   let evoTimers = [];
+  let tribulationNotifiedStage = -1;
+
+  function getCurrentHeroForm() {
+    const idx = Math.max(0, Math.min(GAME_DATA.HERO_FORMS.length - 1, state.heroStage || 0));
+    return GAME_DATA.HERO_FORMS[idx];
+  }
+
+  function getPendingTribulationStage() {
+    const targetStage = GAME_DATA.getHeroForm(state.level).stage;
+    const curStage = state.heroStage || 0;
+    return targetStage > curStage ? curStage + 1 : null;
+  }
 
   function checkHeroEvolution() {
-    const newForm = GAME_DATA.getHeroForm(state.level);
-    if (newForm.stage > (state.heroStage || 0)) {
-      const oldForm = GAME_DATA.HERO_FORMS[state.heroStage || 0] || GAME_DATA.HERO_FORMS[0];
-      state.heroStage = newForm.stage;
-      saveState();
-      triggerEvolutionCinema(oldForm, newForm);
+    const pendingStage = getPendingTribulationStage();
+    if (pendingStage !== null && tribulationNotifiedStage !== pendingStage) {
+      tribulationNotifiedStage = pendingStage;
+      const form = GAME_DATA.HERO_FORMS[pendingStage];
+      SFX.unlockFanfare();
+      spawnFloatingText(`⚡ ${form.realmTag}圆满！点击上方「迎接天劫」渡劫化形！`, form.color, 50, 22, true);
+      renderTribulationBanner();
     }
+  }
+
+  function startTribulationBattle() {
+    const nextStage = getPendingTribulationStage();
+    if (nextStage === null) {
+      showToast('当前尚未达到大境界渡劫等级（Lv.13 / Lv.25 / Lv.37）');
+      return;
+    }
+    const boss = GAME_DATA.getTribulationBoss(nextStage);
+    if (!boss) return;
+    const oldForm = getCurrentHeroForm();
+
+    startCombat({
+      mode: 'tribulation',
+      refLv: boss.refLv,
+      trait: boss.trait,
+      title: `⚡ ${boss.form.realmTag}渡劫试炼 · ${boss.name}`,
+      enemyName: boss.name,
+      enemyImg: 'assets/boss_cut.png',
+      enemyStats: boss.stats,
+      enemyCp: boss.cp,
+      enemyBeast: null,
+      reward: boss.reward,
+      winTitle: `⚡ 渡劫成功！准备破茧化形【${boss.form.name}】`,
+      nextLabel: '✨ 立即破茧化形',
+      onWin: () => {
+        state.heroStage = nextStage;
+        state.peaches += boss.reward.peaches;
+        state.stones += boss.reward.stones;
+        state.jade += boss.reward.jade;
+        return `永久解锁全属性 ×${boss.form.statMult.toFixed(2)}！`;
+      },
+      onNext: () => triggerEvolutionCinema(oldForm, boss.form),
+      onAfterWinBack: () => triggerEvolutionCinema(oldForm, boss.form)
+    });
   }
 
   function triggerEvolutionCinema(oldForm, newForm) {
@@ -887,53 +1064,38 @@
     const previewStones = targets.reduce((s, x) => s + x.sellStones, 0);
     const betterCount = countBetterInBag();
 
-    const curSect = state.sectId ? GAME_DATA.SECTS.find(s => s.id === state.sectId) : null;
-    const activeBondsN = getActiveBonds().length;
+    const setSt = getAffixSetState();
+    const setPillsHtml = Object.values(GAME_DATA.AFFIX_SETS)
+      .filter(s => setSt.counts[s.key] > 0)
+      .sort((a, b) => setSt.counts[b.key] - setSt.counts[a.key])
+      .map((s) => {
+        const c = setSt.counts[s.key];
+        const lvTxt = c >= 4 ? `4件·${s.t4.name.slice(3)}✓` : c >= 2 ? `2件·${s.t2.name.slice(3)}✓` : `${c}/2`;
+        return `<span class="set-pill ${c >= 2 ? 'on' : ''}" style="--sp-color:${s.color}" title="${c >= 4 ? s.t4.desc : s.t2.desc}">${s.name.slice(0, 4)} ${lvTxt}</span>`;
+      }).join('');
     $('bag-modal-body').innerHTML = `
-      <!-- 上半区：人物状态 + 6件已穿戴法宝 -->
+      <!-- 上半区：6件已穿戴法宝（人物完整属性独立归属左上角头像） -->
       <section class="char-status-card">
-        <div class="cs-top">
-          <div class="cs-hero-box">
-            <img src="${GAME_DATA.getHeroForm(state.level).img}" alt="来福" />
-            <div class="cs-hero-meta">
-              <div class="cs-realm"><b>${GAME_DATA.getHeroForm(state.level).name}</b></div>
-              <div class="cs-cp">Lv.${state.level} · 总战力 <b>${fmt(getPlayerCP())}</b></div>
-              <div class="cs-tags">
-                ${curSect ? `<span class="cs-tag" style="color:${curSect.color};border-color:${curSect.color}">${curSect.name}</span>` : ''}
-                ${activeBondsN > 0 ? `<span class="cs-tag gold">${activeBondsN}羁绊</span>` : ''}
-              </div>
-            </div>
-          </div>
-          <div class="cs-stats-mini">
-            <div><span>生命</span><b>${fmt(st.hp)}</b></div>
-            <div><span>攻击</span><b>${fmt(st.atk)}</b></div>
-            <div><span>防御</span><b>${fmt(st.def)}</b></div>
-            <div><span>身法</span><b>${fmt(st.spd)}</b></div>
-            <div><span>暴击</span><b class="c-gold">${st.crit}%</b></div>
-            <div><span>连击</span><b class="c-blue">${st.combo}%</b></div>
-            <div><span>闪避</span><b class="c-green">${st.dodge}%</b></div>
-            <div><span>吸血</span><b class="c-red">${st.lifesteal}%</b></div>
-          </div>
-        </div>
+        <div class="clean-sec-title">已穿戴法宝</div>
         <div class="cs-equip-row">${equippedHtml}</div>
+        ${setPillsHtml ? `<div class="cs-set-bar">${setPillsHtml}</div>` : ''}
       </section>
 
-      <!-- 下半区：储物背包 + 一键最强换装 + 一键分解 -->
+      <!-- 下半区：储物背包 + 一键最强换装 + 一键分解（严格 60-30-10 单主按钮） -->
       <section class="bag-section">
         <div class="bag-toolbar">
-          <button class="cm-btn ${betterCount > 0 ? 'cm-btn-gold' : 'cm-btn-ghost'} bag-act-btn" id="btn-bag-equip-best">
-            <span>一键最强换装${betterCount > 0 ? ` (${betterCount})` : ''}</span>
+          <button class="cr-btn ${betterCount > 0 ? 'gold' : ''}" style="padding:8px 10px" id="btn-bag-equip-best" ${betterCount === 0 ? 'disabled' : ''}>
+            一键最强${betterCount > 0 ? ` (${betterCount})` : ''}
           </button>
           <div class="bag-decomp-group">
             <select class="bag-filter-sel" id="sel-bag-decomp">
               <option value="weaker" ${state.bagDecomposeMode === 'weaker' ? 'selected' : ''}>低战力装备</option>
-              <option value="below_epic" ${state.bagDecomposeMode === 'below_epic' ? 'selected' : ''}>极品(紫)以下</option>
-              <option value="below_legend" ${state.bagDecomposeMode === 'below_legend' ? 'selected' : ''}>仙品(橙)以下</option>
+              <option value="below_epic" ${state.bagDecomposeMode === 'below_epic' ? 'selected' : ''}>极品以下</option>
+              <option value="below_legend" ${state.bagDecomposeMode === 'below_legend' ? 'selected' : ''}>仙品以下</option>
               <option value="all" ${state.bagDecomposeMode === 'all' ? 'selected' : ''}>全部背包</option>
             </select>
-            <button class="cm-btn ${targets.length > 0 ? 'cm-btn-jade' : 'cm-btn-ghost'} bag-act-btn" id="btn-bag-batch-sell" ${targets.length === 0 ? 'disabled' : ''}>
-              <span>一键分解 (${targets.length})</span>
-              <small>${IC.stone}+${fmt(previewStones)}</small>
+            <button class="cr-btn ${(betterCount === 0 && targets.length > 0) ? 'gold' : ''}" style="padding:8px 10px;white-space:nowrap" id="btn-bag-batch-sell" ${targets.length === 0 ? 'disabled' : ''}>
+              分解${targets.length > 0 ? ` (${targets.length}) +${fmt(previewStones)}` : ''}
             </button>
           </div>
         </div>
@@ -1035,6 +1197,7 @@
     startCombat({
       mode: 'stage',
       refLv: boss.refLv,
+      trait: boss.trait,
       title: `历练第 ${stageNum} 关 · ${boss.name}`,
       enemyName: boss.name,
       enemyImg: 'assets/boss_cut.png',
@@ -1211,75 +1374,242 @@
 
     battleActive = true;
     const pStats = getPlayerStats();
-    const bStats = cfg.enemyStats;
+    const bStats = Object.assign({}, cfg.enemyStats);
+    const rankCfg = state.sectId ? getSectRankCfg() : { lv: 0, startRage: 0 };
+    const branchCfg = getSectBranchCfg();
+    const branchId = branchCfg ? branchCfg.id : null;
+    const activeCombos = new Set(getActiveManualCombos().map(c => c.id));
     let pHp = pStats.hp;
     let bHp = bStats.hp;
-    let pRage = 25;
+    let pRage = Math.min(100, 25 + (rankCfg.startRage || 0));
+    let bossFrenzied = false;
 
     $('battle-overlay').classList.remove('hidden');
     $('battle-stage-title').textContent = cfg.title;
     $('battle-speed-btn').textContent = `${state.battleSpeed}x 倍速`;
     $('battle-hero-cp').textContent = `来福 · 战力 ${fmt(getPlayerCP())}`;
     $('battle-boss-cp').textContent = `${cfg.enemyName} · ${fmt(cfg.enemyCp)}`;
-    const heroForm = GAME_DATA.getHeroForm(state.level);
+    const traitBar = $('battle-trait-bar');
+    if (traitBar) {
+      if (cfg.trait) {
+        traitBar.classList.remove('hidden');
+        traitBar.style.setProperty('--tr-color', cfg.trait.color);
+        traitBar.innerHTML = `<span class="bt-tag">【${cfg.trait.name}】</span><span class="bt-desc">${cfg.trait.desc}</span>`;
+      } else {
+        traitBar.classList.add('hidden');
+        traitBar.innerHTML = '';
+      }
+    }
+    const heroForm = getCurrentHeroForm();
     $('b-hero-img').src = heroForm.img;
     const bossImg = $('b-boss-img');
     bossImg.src = cfg.enemyImg;
     bossImg.classList.toggle('flip-x', !!cfg.enemyFlip);
-    $('battle-log').innerHTML = '';
     $('battle-result').classList.add('hidden');
     $('battle-cutin').classList.add('hidden');
+    const ctrlPanel = $('battle-control-panel');
+    if (ctrlPanel) ctrlPanel.classList.remove('hidden');
+    if ($('ic-battle-axe')) $('ic-battle-axe').innerHTML = GAME_DATA.ICONS.axe;
 
     if (window.BATTLE_VFX) BATTLE_VFX.init($('battle-vfx-canvas'));
     updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
 
-    const battleBeastsBox = $('battle-active-beasts');
-    if (battleBeastsBox) {
-      const pills = [];
-      if (state.sectId) {
-        const sc = GAME_DATA.SECTS.find(s => s.id === state.sectId);
-        if (sc) pills.push(`<span class="b-beast-pill" style="border-color:${sc.color};color:${sc.color}">宗门·${sc.name}</span>`);
-      }
+    // 渲染我方后排同屏出战队伍（护法灵兽 + 同行道侣站场助阵！）
+    const supportCol = $('b-support-col');
+    if (supportCol) {
+      const units = [];
       state.deployedBeasts.forEach((id) => {
         const b = GAME_DATA.SPIRIT_BEASTS.find(x => x.id === id);
-        const info = state.beasts[id];
-        if (!b || !info) return;
+        if (!b || !state.beasts[id]) return;
         const t = GAME_DATA.GACHA_TIERS[b.tier];
-        pills.push(`<span class="b-beast-pill" style="border-color:${t.border};color:${t.color}"><img src="${b.img}" alt="${b.name}"/> ${b.name} ${'★'.repeat(info.stars)}</span>`);
+        units.push(`<div class="b-ally-unit beast" id="ally-beast-${b.id}" style="--ally-color:${t.border}" title="${b.name}"><img src="${b.img}" alt="${b.name}"/><span class="bau-tag">灵兽</span></div>`);
       });
       (state.activeCompanions || []).forEach((cid) => {
         const c = GAME_DATA.COMPANIONS.find(x => x.id === cid);
-        if (c) pills.push(`<span class="b-beast-pill" style="border-color:${c.color};color:${c.color}"><img src="${c.img}" alt="${c.name}"/> ${c.name}</span>`);
+        if (!c || !state.companions[cid]) return;
+        units.push(`<div class="b-ally-unit companion" id="ally-comp-${c.id}" style="--ally-color:${c.color}" title="${c.name}"><img src="${c.img}" alt="${c.name}"/><span class="bau-tag">道侣</span></div>`);
       });
-      (state.equippedManuals || []).forEach((mid) => {
-        const m = GAME_DATA.MANUALS.find(x => x.id === mid);
-        const info = state.manuals[mid];
-        if (m && info) pills.push(`<span class="b-beast-pill" style="border-color:${m.color};color:${m.color}">秘籍·${m.name}</span>`);
-      });
-      if (pills.length) {
-        battleBeastsBox.innerHTML = pills.join('');
-      } else {
-        battleBeastsBox.innerHTML = `<span class="b-beast-empty">${isUnlocked('sect') ? '可前往宗门/灵兽/道侣/功法搭配流派战阵' : 'Lv.4 起逐步开放宗门、灵兽、道侣与功法秘籍！'}</span>`;
-      }
+      supportCol.innerHTML = units.join('');
     }
 
     const refLv = cfg.refLv || state.level;
     const mySect = state.sectId ? GAME_DATA.SECTS.find(s => s.id === state.sectId) : null;
     const ultLv = state.ultLevel || 1;
+    const ultName = mySect ? mySect.ultName : '开天裂地斩';
+    const ultColor = mySect ? mySect.color : heroForm.color;
+
+    // 组装底部 4 格互动技能操作台：槽1=宗门奥义，槽2~4=装配主动秘籍 / 出战灵兽 / 同行道侣
+    const skillDeck = [
+      { kind: 'ult', id: 'hero_ult', name: ultName, color: ultColor, img: heroForm.img, cd: 0, maxCd: 0 }
+    ];
+    const deckBeastIds = new Set();
+    const deckCompIds = new Set();
+    (state.equippedManuals || []).forEach((mid) => {
+      if (skillDeck.length >= 4) return;
+      const m = GAME_DATA.MANUALS.find(x => x.id === mid);
+      const info = state.manuals[mid];
+      if (m && m.type === 'active' && info) {
+        const tfCdBonus = (activeCombos.has('mc_thunder_fire') && (mid === 'm_fire_palm' || mid === 'm_sky_thunder')) ? 1 : 0;
+        skillDeck.push({ kind: 'manual', id: mid, name: m.name, color: m.color, svg: m.iconSvg, m, lv: info.lv || 1, cd: 0, maxCd: Math.max(1, 2 - tfCdBonus) });
+      }
+    });
+    state.deployedBeasts.forEach((bid) => {
+      if (skillDeck.length >= 4) return;
+      const b = GAME_DATA.SPIRIT_BEASTS.find(x => x.id === bid);
+      const info = state.beasts[bid];
+      if (b && info) {
+        const t = GAME_DATA.GACHA_TIERS[b.tier];
+        deckBeastIds.add(bid);
+        skillDeck.push({ kind: 'beast', id: bid, name: b.skillName, color: t.color, img: b.img, bCfg: b, stars: info.stars || 1, cd: 1, maxCd: 2 });
+      }
+    });
+    (state.activeCompanions || []).forEach((cid) => {
+      if (skillDeck.length >= 4) return;
+      const c = GAME_DATA.COMPANIONS.find(x => x.id === cid);
+      const info = state.companions[cid];
+      if (c && info) {
+        deckCompIds.add(cid);
+        const compMaxCd = branchId === 'hh_dual' ? 2 : 3;
+        skillDeck.push({ kind: 'companion', id: cid, name: c.assistName, color: c.color, img: c.img, comp: c, lv: info.lv || 1, cd: 1, maxCd: compMaxCd });
+      }
+    });
+
     let turn = pStats.spd >= bStats.spd ? 'hero' : 'boss';
     let round = 1;
     let heroActionCount = 0;
     let enemyActionCount = 0;
-    const maxRounds = 28;
+    let waitingPlayerInput = false;
+    // 深度战术战斗状态：Boss 意图预告 + 3 格韧性破防眩晕 + 护体格挡反制 + 元素连携印记
+    const bossMaxPoise = 3;
+    let bossPoise = bossMaxPoise;
+    let bossStunned = 0;
+    let bossVulnTurns = 0;
+    let bossIntent = 'normal'; // 'normal' | 'heavy'
+    let heroGuarding = false;
+    const bossMarks = new Set(); // 'burn' | 'thunder' | 'sword'
+    const maxRounds = 36;
     const spd = () => state.battleSpeed * state.speedMult;
+    const setFx = pStats.setEffects || new Set();
 
-    function addLog(html) {
-      const box = $('battle-log');
-      const div = document.createElement('div');
-      div.className = 'log-line';
-      div.innerHTML = html;
-      box.appendChild(div);
-      box.scrollTop = box.scrollHeight;
+    function renderBossTacticalUI() {
+      const intentEl = $('b-boss-intent');
+      if (intentEl) {
+        if (bossStunned > 0) {
+          intentEl.className = 'boss-intent stunned';
+          intentEl.textContent = '💫 破防眩晕 · 跳过行动';
+        } else if (bossIntent === 'heavy') {
+          intentEl.className = 'boss-intent heavy';
+          intentEl.textContent = '🔥 蓄力必杀！破防或格挡！';
+        } else {
+          intentEl.className = 'boss-intent normal';
+          intentEl.textContent = '⚔️ 意图：妖爪猛攻';
+        }
+      }
+      const poiseEl = $('b-boss-poise');
+      if (poiseEl) {
+        let pips = '';
+        for (let i = 0; i < bossMaxPoise; i++) {
+          pips += `<span class="poise-pip ${i < bossPoise ? 'on' : ''}"></span>`;
+        }
+        poiseEl.innerHTML = `<small>韧性</small>${pips}`;
+      }
+      const statusEl = $('b-boss-status');
+      if (statusEl) {
+        const tags = [];
+        if (bossVulnTurns > 0) tags.push(`<span class="st-tag vuln">💥易伤+50%</span>`);
+        if (bossMarks.has('burn')) tags.push(`<span class="st-tag burn">🔥灼烧</span>`);
+        if (bossMarks.has('thunder')) tags.push(`<span class="st-tag thunder">⚡感电</span>`);
+        if (bossMarks.has('sword')) tags.push(`<span class="st-tag sword">⚔️剑印</span>`);
+        statusEl.innerHTML = tags.join('');
+      }
+    }
+
+    function damageBossPoise(amt) {
+      if (bossStunned > 0 || bHp <= 0 || amt <= 0) return;
+      bossPoise = Math.max(0, bossPoise - amt);
+      if (bossPoise <= 0) {
+        const wasHeavy = bossIntent === 'heavy';
+        bossStunned = 1;
+        bossVulnTurns = 2;
+        bossIntent = 'normal';
+        SFX.gachaShatter();
+        shakeArena(true);
+        showBattleCutin(heroForm.img, wasHeavy ? '破招打断！！' : '破防眩晕！！', '💥 敌方跳过回合 · 受到伤害 +50%', '#fde047');
+        spawnBattleNum('boss', wasHeavy ? '破招打断!' : '破防眩晕!', 'ult');
+        setCallout(`💥 <b class="c-gold">${wasHeavy ? '完美破招打断敌方必杀！' : '击碎敌方韧性！'}</b>敌方眩晕 1 回合并陷入 <b>+50% 易伤</b>！`);
+      }
+      renderBossTacticalUI();
+    }
+
+    // 元素/流派连携反应（灼烧 + 感电 = ⚡🔥雷火超载真伤爆发，受天劫脉/引雷Lv4/雷火真经加成！）
+    function applyBossMark(mark) {
+      if (bHp <= 0) return;
+      bossMarks.add(mark);
+      if (bossMarks.has('burn') && bossMarks.has('thunder')) {
+        bossMarks.delete('burn');
+        bossMarks.delete('thunder');
+        let overMult = 1.38;
+        if (branchId === 'xl_over') overMult *= 1.40;
+        if (activeCombos.has('mc_thunder_fire')) overMult *= 1.35;
+        if (getEquippedManualLv('m_sky_thunder') >= 4) overMult *= 1.25;
+        const reactDmg = Math.max(1, Math.round(getEffectiveHeroAtk() * overMult * (bossVulnTurns > 0 ? 1.5 : 1.0)));
+        bHp = Math.max(0, bHp - reactDmg);
+        SFX.gachaShatter();
+        if (window.BATTLE_VFX) BATTLE_VFX.manualSkill('chaos_vortex', '#fbbf24');
+        shakeArena(true);
+        spawnBattleNum('boss', `雷火超载 -${fmt(reactDmg)}!!`, 'ult');
+        setCallout(`⚡🔥 <b class="c-gold">元素连携【雷火超载】！</b>引爆真伤 <b>${fmt(reactDmg)}</b> 并削韧！`);
+        damageBossPoise(1);
+      }
+      renderBossTacticalUI();
+    }
+
+    function getEffectiveHeroAtk() {
+      let mult = 1.0;
+      if (setFx.has('blood_fury') && pHp < pStats.hp * 0.5) mult *= 1.25;
+      if (getEquippedManualLv('m_blood_art') >= 4 && pHp < pStats.hp * 0.6) mult *= 1.18;
+      return Math.round(pStats.atk * mult);
+    }
+
+    renderBossTacticalUI();
+
+    function syncAutoSkillBtn() {
+      const btn = $('battle-auto-btn');
+      if (!btn) return;
+      btn.textContent = state.battleAutoSkill ? '自动战斗' : '手动战斗';
+      btn.classList.toggle('is-auto', !!state.battleAutoSkill);
+      btn.classList.toggle('is-manual', !state.battleAutoSkill);
+    }
+    syncAutoSkillBtn();
+    const autoBtn = $('battle-auto-btn');
+    if (autoBtn) {
+      autoBtn.onclick = () => {
+        state.battleAutoSkill = !state.battleAutoSkill;
+        saveState();
+        syncAutoSkillBtn();
+        if (state.battleAutoSkill && waitingPlayerInput) {
+          waitingPlayerInput = false;
+          renderControls();
+          runAutoHeroTurn();
+        } else {
+          setCallout(state.battleAutoSkill ? '已切换【自动战斗】全自动推图！' : '已切换【手动战斗】轮到你时将暂停等待操作！');
+          renderControls();
+        }
+      };
+    }
+
+    function setCallout(html) {
+      const box = $('battle-callout');
+      if (box) box.innerHTML = html;
+    }
+
+    function pulseAllyUnit(domId) {
+      const el = $(domId);
+      if (!el) return;
+      el.classList.remove('casting');
+      void el.offsetWidth;
+      el.classList.add('casting');
+      battleTimeouts.push(setTimeout(() => el.classList.remove('casting'), Math.round(520 / spd())));
     }
 
     function spawnBattleNum(targetSide, text, cls) {
@@ -1295,6 +1625,297 @@
       triggerScreenShake(strong, 'battle-arena-box');
     }
 
+    function checkFrenzyTrigger() {
+      if (cfg.trait && cfg.trait.id === 'frenzy' && !bossFrenzied && bHp > 0 && bHp <= bStats.hp * 0.5) {
+        bossFrenzied = true;
+        bStats.atk = Math.round(bStats.atk * 1.25);
+        bStats.combo = Math.min(60, (bStats.combo || 0) + 20);
+        shakeArena(true);
+        showBattleCutin(cfg.enemyImg, '狂暴觉醒！', `⚡ ${cfg.enemyName} · 攻+25% 连击+20%`, '#fb7185');
+        setCallout(`<span class="c-red">⚠ ${cfg.enemyName}陷入【狂暴连斩】状态，攻势骤增！</span>`);
+      }
+    }
+
+    // 统一释放英雄奥义（支持手动精准点击 +15% 增伤 + 剑印破灭 + 削韧2点！）
+    function castHeroUlt(isManual = false) {
+      if (!battleActive || bHp <= 0 || pHp <= 0 || pRage < 100) return false;
+      pRage = 0;
+      const bonusMult = (isManual ? 1.15 : 1.0) * (bossVulnTurns > 0 ? 1.5 : 1.0);
+      const swordConsume = bossMarks.has('sword');
+      if (swordConsume) bossMarks.delete('sword');
+      const finalMult = bonusMult * (swordConsume ? 1.35 : 1.0);
+
+      SFX.heroUltimate();
+      showBattleCutin(heroForm.img, swordConsume ? `${ultName} · 剑心破灭！` : `${ultName}！`, `${isManual ? '✨精准施法+15% · ' : '⚡ '}${mySect ? mySect.name : heroForm.name}`, ultColor);
+
+      const atkEl = $('b-hero-img');
+      const defEl = $('b-boss-img');
+      atkEl.classList.remove('lunge-right');
+      void atkEl.offsetWidth;
+      atkEl.classList.add('lunge-right');
+
+      const heroAtk = getEffectiveHeroAtk();
+      const heroCritDmg = pStats.critDmg || 1.8;
+      const rankUltMult = (rankCfg.lv >= 4) ? 1.20 : 1.0;
+      const ignoreDef = (branchId === 'qy_heavy');
+      const ultMult = (mySect ? (mySect.ultBaseMult + (ultLv - 1) * mySect.ultPerLv) : 2.10) * finalMult * rankUltMult;
+      let dmg = 0;
+      let extraLog = swordConsume ? '（⚔️剑印引爆+35%！）' : '';
+      if (!mySect || mySect.ultType === 'crit_burst') {
+        dmg = GAME_DATA.calcDamage(heroAtk, ignoreDef ? Math.round(bStats.def * 0.6) : bStats.def, refLv, ultMult, true, heroCritDmg, false);
+      } else if (mySect.ultType === 'multi3') {
+        for (let h = 0; h < 3; h++) {
+          const hCrit = Math.random() * 100 < pStats.crit;
+          dmg += GAME_DATA.calcDamage(heroAtk, bStats.def, refLv, ultMult, hCrit, heroCritDmg, false);
+        }
+        extraLog += '（3段雷击）';
+      } else {
+        const compCount = (state.activeCompanions || []).length;
+        const charmMult = ultMult * (1 + compCount * 0.18);
+        const isCrit = Math.random() * 100 < pStats.crit;
+        dmg = GAME_DATA.calcDamage(heroAtk, bStats.def, refLv, charmMult, isCrit, heroCritDmg, false);
+        const healPct = Math.min(0.45, 0.24 + (ultLv - 1) * 0.02);
+        const heal = Math.round(pStats.hp * healPct * (isManual ? 1.15 : 1.0));
+        pHp = Math.min(pStats.hp, pHp + heal);
+        spawnBattleNum('hero', `双修 +${fmt(heal)}`, 'heal');
+        extraLog += ` 并回血 <span class="c-green">${fmt(heal)}</span>`;
+      }
+      if (getEquippedManualLv('m_chaos_sutra') >= 7 && bHp > 0) {
+        const chaosBonus = Math.round(bHp * 0.10);
+        dmg += chaosBonus;
+        extraLog += `（混沌+${fmt(chaosBonus)}）`;
+      }
+      if (swordConsume) pRage = Math.min(100, pRage + 25);
+
+      if (window.BATTLE_VFX) {
+        if (mySect && mySect.ultType === 'hehuan_charm') BATTLE_VFX.manualSkill('hehuan_charm', '#f472b6');
+        else BATTLE_VFX.slash(true, ultColor, true);
+        if ((state.equippedManuals || []).includes('m_chaos_sutra')) BATTLE_VFX.manualSkill('chaos_vortex', '#e879f9');
+      }
+      defEl.classList.remove('hit-flash');
+      void defEl.offsetWidth;
+      defEl.classList.add('hit-flash');
+      shakeArena(true);
+
+      bHp = Math.max(0, bHp - dmg);
+      spawnBattleNum('boss', `${isManual ? '精准' : ''}${ultName} -${fmt(dmg)}!`, 'ult');
+      const ultLsPct = (pStats.lifesteal || 0) + (activeCombos.has('mc_chaos_blood') ? 20 : 0);
+      if (ultLsPct > 0) {
+        const lsFactor = (setFx.has('blood_fury') || getEquippedManualLv('m_blood_art') >= 7) ? 1.15 : 0.65;
+        const heal = Math.round(dmg * (ultLsPct / 100) * lsFactor);
+        if (heal > 0) {
+          pHp = Math.min(pStats.hp, pHp + heal);
+          spawnBattleNum('hero', `+${fmt(heal)}`, 'heal');
+          if ((state.equippedManuals || []).includes('m_blood_art') && window.BATTLE_VFX) {
+            BATTLE_VFX.manualSkill('blood_siphon', '#fb7185');
+          }
+        }
+      }
+      setCallout(`来福${isManual ? '<span class="c-gold">【精准奥义】</span>' : ''}施展<span style="color:${ultColor}">【${ultName}】</span>轰出 <b>${fmt(dmg)}</b> 伤害${extraLog}！`);
+      damageBossPoise(rankCfg.lv >= 3 ? 3 : 2);
+      if (mySect && mySect.id === 'xuanlei') applyBossMark('thunder');
+      else if (mySect && mySect.id === 'qingyun') applyBossMark('sword');
+      checkFrenzyTrigger();
+      updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
+      renderBossTacticalUI();
+      renderSkillDeck();
+      if (bHp <= 0) finishCombat(true, cfg);
+      return true;
+    }
+
+    // 统一释放技能卡槽（主动秘籍 / 灵兽绝技 / 道侣助阵 — 附带削韧2点 & 元素连携印记！）
+    function castDeckSlot(slot, isManual = false) {
+      if (!battleActive || bHp <= 0 || pHp <= 0) return false;
+      if (slot.kind === 'ult') return castHeroUlt(isManual);
+      if (slot.cd > 0) return false;
+      slot.cd = slot.maxCd;
+      const bonusMult = (isManual ? 1.15 : 1.0) * (bossVulnTurns > 0 ? 1.5 : 1.0);
+      const heroAtk = getEffectiveHeroAtk();
+
+      if (slot.kind === 'manual') {
+        const { m, lv } = slot;
+        SFX.beastSkill();
+        showBattleCutinSvg(m.iconSvg || GAME_DATA.ICONS.manual, `${m.name}！`, `${isManual ? '✨精准施法+15% · ' : ''}秘籍 Lv.${lv}`, m.color);
+        if (window.BATTLE_VFX) BATTLE_VFX.manualSkill(m.vfx, m.color);
+        shakeArena(m.tier >= 2);
+        const val = (m.baseMult + (lv - 1) * m.perLv) * (m.skillType === 'heal' ? (isManual ? 1.15 : 1.0) : bonusMult);
+        if (m.skillType === 'heal') {
+          const heal = Math.round(pStats.hp * val);
+          pHp = Math.min(pStats.hp, pHp + heal);
+          if (lv >= 4) pRage = Math.min(100, pRage + 25);
+          if (lv >= 7) heroGuarding = true;
+          spawnBattleNum('hero', `${m.name} +${fmt(heal)}`, 'heal');
+          setCallout(`<span style="color:${m.color}">【${m.name}】</span>运转回春法阵，回复 <span class="c-green">${fmt(heal)}</span> 生命${lv >= 4 ? '并+25%怒气' : ''}${lv >= 7 ? '+护体' : ''}！`);
+        } else {
+          let effVal = val;
+          if (m.id === 'm_sky_thunder' && lv >= 7) effVal *= 1.30;
+          if (m.id === 'm_fire_palm' && lv >= 4 && bossVulnTurns > 0) effVal *= 1.35;
+          const forceCrit = m.skillType === 'dmg_crit' || (m.id === 'm_lotus_sword' && activeCombos.has('mc_wind_sword'));
+          const isCrit = forceCrit || (Math.random() * 100 < pStats.crit);
+          const defUsed = (m.id === 'm_fire_palm' && lv >= 7) ? Math.round(bStats.def * 0.5) : bStats.def;
+          const dmg = GAME_DATA.calcDamage(heroAtk, defUsed, refLv, effVal, isCrit, pStats.critDmg, false);
+          bHp = Math.max(0, bHp - dmg);
+          spawnBattleNum('boss', `${m.name} -${fmt(dmg)}`, isCrit ? 'ult' : 'combo');
+          setCallout(`<span style="color:${m.color}">【${m.name}】</span>${m.vfxLabel}轰出 <b>${fmt(dmg)}</b> 伤害！`);
+          let poiseHit = 2;
+          if (m.id === 'm_lotus_sword' && lv >= 4) poiseHit += 1;
+          if (m.id === 'm_sky_thunder' && lv >= 7) poiseHit += 1;
+          if (m.id === 'm_lotus_sword' && lv >= 7) pRage = Math.min(100, pRage + 22);
+          damageBossPoise(poiseHit);
+          if (m.id === 'm_fire_palm') applyBossMark('burn');
+          else if (m.id === 'm_sky_thunder') applyBossMark('thunder');
+          else if (m.id === 'm_lotus_sword') applyBossMark('sword');
+        }
+      } else if (slot.kind === 'beast') {
+        const { bCfg, stars } = slot;
+        const tier = GAME_DATA.GACHA_TIERS[bCfg.tier];
+        pulseAllyUnit(`ally-beast-${bCfg.id}`);
+        SFX.beastSkill();
+        showBattleCutin(bCfg.img, `${bCfg.skillName}！`, `${isManual ? '✨精准指令+15% · ' : ''}${tier.code}灵兽 · ${bCfg.name}`, tier.color);
+        if (window.BATTLE_VFX) BATTLE_VFX.beastUltimate(bCfg.skillType, true, tier.color);
+        shakeArena(bCfg.tier >= 2);
+        if (bCfg.skillType === 'heal') {
+          const heal = Math.round(pStats.hp * bCfg.skillMult * (1 + (stars - 1) * 0.14) * (isManual ? 1.15 : 1.0));
+          pHp = Math.min(pStats.hp, pHp + heal);
+          spawnBattleNum('hero', `+${fmt(heal)}`, 'heal');
+          setCallout(`<span style="color:${tier.color}">【${bCfg.name}·${bCfg.skillName}】</span>回复 <span class="c-green">${fmt(heal)}</span> 生命！`);
+        } else {
+          const isCrit = bCfg.skillType === 'dmg_crit' || (Math.random() * 100 < pStats.crit);
+          const hits = bCfg.skillType === 'double' ? 2 : 1;
+          const totalMult = bCfg.skillMult * (1 + (stars - 1) * 0.16) * hits * bonusMult;
+          const dmg = GAME_DATA.calcDamage(heroAtk, bStats.def, refLv, totalMult, isCrit, 1.65, false);
+          bHp = Math.max(0, bHp - dmg);
+          spawnBattleNum('boss', `${bCfg.skillName} -${fmt(dmg)}`, isCrit ? 'ult' : 'combo');
+          let healTxt = '';
+          if (bCfg.healMult) {
+            const heal = bCfg.skillType === 'drain'
+              ? Math.round(dmg * bCfg.healMult)
+              : Math.round(pStats.hp * bCfg.healMult * (1 + (stars - 1) * 0.12));
+            pHp = Math.min(pStats.hp, pHp + heal);
+            spawnBattleNum('hero', `+${fmt(heal)}`, 'heal');
+            healTxt = ` 并回血 <span class="c-green">${fmt(heal)}</span>`;
+          }
+          setCallout(`<span style="color:${tier.color}">【${bCfg.name}·${bCfg.skillName}】</span>轰出 <b>${fmt(dmg)}</b> 伤害${healTxt}！`);
+          damageBossPoise(2);
+          if (bCfg.id === 'vermilion_bird' || bCfg.id === 'sparrow') applyBossMark('burn');
+          else if (bCfg.id === 'thunder_fox' || bCfg.id === 'azure_dragon') applyBossMark('thunder');
+        }
+      } else if (slot.kind === 'companion') {
+        castCompanionAssist(slot.comp, slot.lv, isManual ? 1.15 : 1.0);
+      }
+
+      checkFrenzyTrigger();
+      updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
+      renderBossTacticalUI();
+      renderSkillDeck();
+      if (bHp <= 0) finishCombat(true, cfg);
+      return true;
+    }
+
+    function castCompanionAssist(comp, lv, bonusMult = 1.0) {
+      const isPledged = !!(state.companions[comp.id]?.pledged);
+      const duoMult = (isPledged ? 1.35 : 1.0) * (branchId === 'hh_dual' ? 1.30 : 1.0);
+      const lvScale = (1 + (lv - 1) * 0.08) * bonusMult * duoMult;
+      pulseAllyUnit(`ally-comp-${comp.id}`);
+      SFX.beastSkill();
+      showBattleCutin(comp.img, isPledged ? `同心合体·${comp.assistName}！` : `${comp.assistName}！`, `${isPledged ? '💕 结契合体技 · ' : '道侣助阵 · '}${comp.name}`, comp.color);
+      if (isPledged) pRage = Math.min(100, pRage + 20);
+      if (comp.id === 'suqingwan') {
+        const heal = Math.round(pStats.hp * 0.15 * lvScale);
+        pHp = Math.min(pStats.hp, pHp + heal);
+        if (window.BATTLE_VFX) BATTLE_VFX.manualSkill('longevity_ring', comp.color);
+        spawnBattleNum('hero', `道侣 +${fmt(heal)}`, 'heal');
+        setCallout(`<span style="color:${comp.color}">【${comp.name}·${isPledged ? '同心合体' : comp.assistName}】</span>回春 <span class="c-green">${fmt(heal)}</span> 生命${isPledged ? ' +20%怒气' : ''}！`);
+      } else {
+        const mult = (comp.id === 'chixiao' ? 1.35 : comp.id === 'xinglan' ? 1.25 : 1.15) * lvScale * (bossVulnTurns > 0 ? 1.5 : 1.0);
+        const isCrit = comp.id === 'yunyao' || (Math.random() * 100 < pStats.crit);
+        const dmg = GAME_DATA.calcDamage(getEffectiveHeroAtk(), bStats.def, refLv, mult, isCrit, pStats.critDmg, false);
+        bHp = Math.max(0, bHp - dmg);
+        if (window.BATTLE_VFX) BATTLE_VFX.slash(true, comp.color, isCrit);
+        spawnBattleNum('boss', `${isPledged ? '合体' : comp.assistName} -${fmt(dmg)}`, isPledged ? 'ult' : 'combo');
+        if (comp.id === 'xinglan') {
+          const heal = Math.round(pStats.hp * 0.08 * lvScale);
+          pHp = Math.min(pStats.hp, pHp + heal);
+          spawnBattleNum('hero', `+${fmt(heal)}`, 'heal');
+        }
+        setCallout(`<span style="color:${comp.color}">【${comp.name}·${isPledged ? '同心合体' : comp.assistName}】</span>轰出 <b>${fmt(dmg)}</b> 伤害${isPledged ? ' +20%怒气' : ''}！`);
+        damageBossPoise(isPledged ? 2 : 1);
+        if (comp.id === 'chixiao') applyBossMark('burn');
+        else if (comp.id === 'yunyao') applyBossMark('sword');
+      }
+    }
+
+    function renderControls() {
+      const atkBtn = $('btn-battle-attack');
+      const guardBtn = $('btn-battle-guard');
+      const hint = $('battle-turn-hint');
+      const bossWrap = $('b-boss-wrap');
+      const canAct = battleActive && waitingPlayerInput && !state.battleAutoSkill;
+
+      if (atkBtn) {
+        atkBtn.disabled = !canAct;
+        atkBtn.classList.toggle('waiting-turn', canAct && bossIntent !== 'heavy');
+        atkBtn.onclick = () => { if (canAct) onPlayerAction('attack'); };
+      }
+      if (guardBtn) {
+        guardBtn.disabled = !canAct;
+        guardBtn.classList.toggle('recommend', canAct && bossIntent === 'heavy');
+        guardBtn.onclick = () => { if (canAct) onPlayerAction('guard'); };
+      }
+      if (bossWrap) {
+        bossWrap.classList.toggle('can-target', canAct);
+        bossWrap.onclick = () => { if (canAct) onPlayerAction('attack'); };
+      }
+      if (hint) {
+        hint.textContent = state.battleAutoSkill
+          ? '自动托管中'
+          : (canAct ? (bossIntent === 'heavy' ? '敌蓄力！削韧/格挡' : '削韧1 · 怒气+38%') : '敌方回合');
+      }
+
+      const box = $('battle-skill-deck');
+      if (!box) return;
+      const slotsHtml = [0, 1, 2, 3].map((idx) => {
+        const sk = skillDeck[idx];
+        if (!sk) {
+          return `<button class="bsk-btn locked-slot" disabled><span class="bsk-name">空技能槽</span><span class="bsk-state">功法/灵兽</span></button>`;
+        }
+        const isUlt = sk.kind === 'ult';
+        const ready = isUlt ? pRage >= 100 : sk.cd <= 0;
+        const clickable = ready && canAct;
+        const pct = isUlt ? Math.min(100, pRage) : (sk.maxCd > 0 ? Math.round(((sk.maxCd - sk.cd) / sk.maxCd) * 100) : 100);
+        const iconHtml = sk.svg ? sk.svg : `<img src="${sk.img}" alt="${sk.name}"/>`;
+        const stateTxt = ready ? (state.battleAutoSkill ? '自动就绪' : (canAct ? '点击释放!' : '已就绪')) : (isUlt ? `怒气 ${Math.floor(pRage)}%` : `冷却 ${sk.cd}回合`);
+        return `
+          <button class="bsk-btn ${isUlt ? 'is-ult' : ''} ${ready ? 'ready' : 'cooling'}" style="--sk-color:${sk.color}" data-deck-idx="${idx}" ${clickable ? '' : 'disabled'}>
+            <div class="bsk-ic">${iconHtml}</div>
+            <span class="bsk-name">${sk.name}</span>
+            <span class="bsk-state">${stateTxt}</span>
+            <span class="bsk-prog"><i style="width:${pct}%"></i></span>
+            ${(!isUlt && sk.cd > 0) ? `<span class="bsk-cd-veil">${sk.cd}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+      box.innerHTML = slotsHtml;
+      box.querySelectorAll('[data-deck-idx]').forEach((btn) => {
+        btn.onclick = () => {
+          const i = Number(btn.dataset.deckIdx);
+          if (canAct && skillDeck[i]) onPlayerAction('skill', i);
+        };
+      });
+    }
+
+    function renderSkillDeck() {
+      renderControls();
+    }
+
+    battleManualAttackHook = () => {
+      if (battleActive && waitingPlayerInput && !state.battleAutoSkill) {
+        onPlayerAction('attack');
+      }
+    };
+
+    renderControls();
+
     function strike(attacker, isCombo = false) {
       if (!battleActive) return;
       const atkStats = attacker === 'hero' ? pStats : bStats;
@@ -1303,91 +1924,73 @@
       const defEl = attacker === 'hero' ? $('b-boss-img') : $('b-hero-img');
       const defSide = attacker === 'hero' ? 'boss' : 'hero';
 
-      // 主角满 100 怒气触发宗门必杀技（未入宗门则释放「开天裂地斩」）
-      const isHeroUlt = (attacker === 'hero' && !isCombo && pRage >= 100);
-      const ultName = mySect ? mySect.ultName : '开天裂地斩';
-      const ultColor = mySect ? mySect.color : heroForm.color;
-      if (isHeroUlt) {
-        pRage = 0;
-        SFX.heroUltimate();
-        showBattleCutin(heroForm.img, `${ultName}！`, `⚡ ${mySect ? mySect.name : heroForm.name} · Lv.${ultLv}奥义`, ultColor);
+      // 自动施法模式下，怒气满直接在主角回合释放宗门奥义
+      if (attacker === 'hero' && !isCombo && state.battleAutoSkill && pRage >= 100) {
+        castHeroUlt(false);
+        return;
       }
 
       atkEl.classList.remove('lunge-right', 'lunge-left');
       void atkEl.offsetWidth;
       atkEl.classList.add(attacker === 'hero' ? 'lunge-right' : 'lunge-left');
 
-      if (!isHeroUlt && Math.random() * 100 < defStats.dodge) {
+      if (Math.random() * 100 < defStats.dodge) {
         SFX.dodge();
         spawnBattleNum(defSide, '闪避!', 'dodge');
-        if (attacker === 'boss' && (state.equippedManuals || []).includes('m_wind_step') && window.BATTLE_VFX) {
-          BATTLE_VFX.manualSkill('wind_step', '#2dd4bf');
+        if (attacker === 'boss') {
+          if ((state.equippedManuals || []).includes('m_wind_step') && window.BATTLE_VFX) {
+            BATTLE_VFX.manualSkill('wind_step', '#2dd4bf');
+          }
+          if (getEquippedManualLv('m_wind_step') >= 4) pRage = Math.min(100, pRage + 15);
+          if (setFx.has('dodge_surge')) {
+            const hHeal = Math.round(pStats.hp * 0.08);
+            pHp = Math.min(pStats.hp, pHp + hHeal);
+            pRage = Math.min(100, pRage + 18);
+            spawnBattleNum('hero', `镜花 +${fmt(hHeal)}`, 'heal');
+          }
         }
-        addLog(`${attacker === 'hero' ? cfg.enemyName : '来福'}身法鬼魅，<span class="c-green">完美闪避</span>！`);
-        // 幽影阁 / 羁绊：闪避反击！
-        if (attacker === 'boss' && pStats.counterMult > 0 && bHp > 0) {
-          const counterDmg = GAME_DATA.calcDamage(pStats.atk, bStats.def, refLv, pStats.counterMult, false, pStats.critDmg, false);
+        setCallout(`${attacker === 'hero' ? cfg.enemyName : '来福'}身法鬼魅，<span class="c-green">完美闪避</span>！`);
+        const dodgeCounter = (pStats.counterMult || 0) + (getEquippedManualLv('m_wind_step') >= 7 ? 0.50 : 0);
+        if (attacker === 'boss' && dodgeCounter > 0 && bHp > 0) {
+          const counterDmg = GAME_DATA.calcDamage(getEffectiveHeroAtk(), bStats.def, refLv, dodgeCounter * (bossVulnTurns > 0 ? 1.5 : 1.0), false, pStats.critDmg, false);
           bHp = Math.max(0, bHp - counterDmg);
+          if (branchId === 'hh_charm') {
+            const cHeal = Math.round(pStats.hp * 0.10);
+            pHp = Math.min(pStats.hp, pHp + cHeal);
+            spawnBattleNum('hero', `+${fmt(cHeal)}`, 'heal');
+          }
           if (window.BATTLE_VFX) BATTLE_VFX.slash(true, '#fb7185', false);
           spawnBattleNum('boss', `反击 -${fmt(counterDmg)}`, 'combo');
-          addLog(`来福顺势反击，打出 <b class="c-red">${fmt(counterDmg)}</b> 反击伤害！`);
+          setCallout(`来福闪避顺势反击，打出 <b class="c-red">${fmt(counterDmg)}</b> 伤害！`);
+          damageBossPoise(1);
         }
         updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
         return;
       }
 
       const heroCritDmg = pStats.critDmg || 1.8;
-      let isCrit = Math.random() * 100 < atkStats.crit;
-      let dmg = 0;
-      let extraLog = '';
-
-      if (isHeroUlt) {
-        const ultMult = mySect ? (mySect.ultBaseMult + (ultLv - 1) * mySect.ultPerLv) : 2.10;
-        if (!mySect || mySect.ultType === 'crit_burst') {
-          isCrit = true;
-          dmg = GAME_DATA.calcDamage(atkStats.atk, defStats.def, refLv, ultMult, true, heroCritDmg, false);
-        } else if (mySect.ultType === 'multi3') {
-          let total = 0;
-          for (let h = 0; h < 3; h++) {
-            const hCrit = Math.random() * 100 < atkStats.crit;
-            total += GAME_DATA.calcDamage(atkStats.atk, defStats.def, refLv, ultMult, hCrit, heroCritDmg, false);
-          }
-          dmg = total;
-          isCrit = true;
-          extraLog = '（3段雷击）';
-        } else if (mySect.ultType === 'hehuan_charm' || mySect.ultType === 'heal_strike') {
-          const compCount = (state.activeCompanions || []).length;
-          const charmMult = ultMult * (1 + compCount * 0.18);
-          dmg = GAME_DATA.calcDamage(atkStats.atk, defStats.def, refLv, charmMult, isCrit, heroCritDmg, false);
-          const healPct = Math.min(0.45, 0.24 + (ultLv - 1) * 0.02);
-          const heal = Math.round(pStats.hp * healPct);
-          pHp = Math.min(pStats.hp, pHp + heal);
-          spawnBattleNum('hero', `双修 +${fmt(heal)}`, 'heal');
-          extraLog = `${compCount > 0 ? `（${compCount}道侣助威）` : ''} 并回血 <span class="c-green">${fmt(heal)}</span>`;
-        }
-      } else {
-        dmg = GAME_DATA.calcDamage(atkStats.atk, defStats.def, refLv, 1.0, isCrit, attacker === 'hero' ? heroCritDmg : 1.72, false);
-      }
+      const isBossHeavy = (attacker === 'boss' && !isCombo && bossIntent === 'heavy');
+      const isCrit = Math.random() * 100 < atkStats.crit;
+      const atkPower = attacker === 'hero' ? getEffectiveHeroAtk() : atkStats.atk;
+      let moveMult = isBossHeavy ? 2.05 : 1.0;
+      if (attacker === 'hero' && bossVulnTurns > 0) moveMult *= 1.5;
+      if (attacker === 'boss' && heroGuarding) moveMult *= 0.35;
+      if (attacker === 'boss' && getEquippedManualLv('m_diamond_body') >= 7) moveMult *= 0.88;
+      const dmg = GAME_DATA.calcDamage(atkPower, defStats.def, refLv, moveMult, isCrit, attacker === 'hero' ? heroCritDmg : 1.72, false);
 
       if (window.BATTLE_VFX) {
-        if (isHeroUlt && mySect && mySect.ultType === 'hehuan_charm') {
-          BATTLE_VFX.manualSkill('hehuan_charm', '#f472b6');
-        } else {
-          const slashColor = isHeroUlt ? ultColor : (isCrit ? '#fb7185' : (attacker === 'hero' ? '#38bdf8' : '#f97316'));
-          BATTLE_VFX.slash(attacker === 'hero', slashColor, isCrit || isHeroUlt);
-        }
-        if (isHeroUlt && (state.equippedManuals || []).includes('m_chaos_sutra')) {
-          BATTLE_VFX.manualSkill('chaos_vortex', '#e879f9');
-        }
+        const slashColor = isBossHeavy ? '#f43f5e' : (isCrit ? '#fb7185' : (attacker === 'hero' ? '#38bdf8' : '#f97316'));
+        BATTLE_VFX.slash(attacker === 'hero', slashColor, isCrit || isBossHeavy);
       }
 
       defEl.classList.remove('hit-flash');
       void defEl.offsetWidth;
       defEl.classList.add('hit-flash');
-      shakeArena(isCrit || isHeroUlt);
+      shakeArena(isCrit || isBossHeavy);
 
-      if (isHeroUlt) {
-        spawnBattleNum(defSide, `${ultName} -${fmt(dmg)}!`, 'ult');
+      if (isBossHeavy) {
+        SFX.heroUltimate();
+        spawnBattleNum(defSide, `${heroGuarding ? '格挡! ' : '必杀! '}-${fmt(dmg)}`, heroGuarding ? 'combo' : 'ult');
       } else if (isCrit) {
         SFX.crit();
         spawnBattleNum(defSide, `暴击 -${fmt(dmg)}`, 'crit');
@@ -1398,9 +2001,14 @@
 
       if (attacker === 'hero') {
         bHp = Math.max(0, bHp - dmg);
-        if (!isHeroUlt) pRage = Math.min(100, pRage + (isCombo ? 18 : 34) + (pStats.rageBonus || 0));
+        const critRageBonus = (isCrit && setFx.has('crit_rage')) ? 14 : 0;
+        const branchRage = (isCrit && branchId === 'qy_swift') ? 12 : 0;
+        pRage = Math.min(100, pRage + (isCombo ? 20 : 38) + (pStats.rageBonus || 0) + critRageBonus + branchRage);
+        if (isCrit && branchId === 'qy_swift') applyBossMark('sword');
+        if (isCombo && branchId === 'xl_chain') applyBossMark('thunder');
         if (atkStats.lifesteal > 0) {
-          const heal = Math.round(dmg * (atkStats.lifesteal / 100) * 0.65);
+          const lsFactor = (setFx.has('blood_fury') || getEquippedManualLv('m_blood_art') >= 7) ? 1.15 : 0.65;
+          const heal = Math.round(dmg * (atkStats.lifesteal / 100) * lsFactor);
           if (heal > 0) {
             pHp = Math.min(pStats.hp, pHp + heal);
             spawnBattleNum('hero', `+${fmt(heal)}`, 'heal');
@@ -1409,17 +2017,41 @@
             }
           }
         }
-        addLog(`来福${isHeroUlt ? `<span style="color:${ultColor}">【奥义·${ultName}】</span>` : (isCombo ? '<span class="c-blue">连击</span>' : '挥斧')}${(!isHeroUlt && isCrit) ? '<span class="c-gold">暴击</span>' : ''}造成 <b>${fmt(dmg)}</b> 伤害${extraLog}`);
+        setCallout(`来福${isCombo ? '<span class="c-blue">连击</span>' : '挥斧'}${isCrit ? '<span class="c-gold">暴击</span>' : ''}造成 <b>${fmt(dmg)}</b> 伤害${bossVulnTurns > 0 ? '（易伤+50%）' : ''}`);
+        damageBossPoise(isCombo ? (setFx.has('combo_poise') ? 2 : 1) : 1);
+        if (cfg.trait && cfg.trait.id === 'thorns' && bHp > 0 && dmg > 0) {
+          const refDmg = Math.max(1, Math.round(dmg * 0.14));
+          pHp = Math.max(0, pHp - refDmg);
+          spawnBattleNum('hero', `反伤 -${fmt(refDmg)}`, 'normal');
+        }
+        checkFrenzyTrigger();
       } else {
         pHp = Math.max(0, pHp - dmg);
-        pRage = Math.min(100, pRage + 25 + Math.round((pStats.rageBonus || 0) * 0.5));
+        pRage = Math.min(100, pRage + 26 + Math.round((pStats.rageBonus || 0) * 0.5));
         if ((state.equippedManuals || []).includes('m_diamond_body') && window.BATTLE_VFX) {
           BATTLE_VFX.manualSkill('diamond_shield', '#fbbf24');
         }
-        addLog(`${cfg.enemyName}${isCrit ? '<span class="c-red">暴击</span>' : '猛攻'}造成 <b>${fmt(dmg)}</b> 伤害`);
+        if (heroGuarding && bHp > 0 && pHp > 0) {
+          const guardMult = 0.92 * (getEquippedManualLv('m_diamond_body') >= 4 ? 1.45 : 1.0) * (bossVulnTurns > 0 ? 1.5 : 1.0);
+          const cDmg = GAME_DATA.calcDamage(getEffectiveHeroAtk(), bStats.def, refLv, guardMult, false, pStats.critDmg, false);
+          bHp = Math.max(0, bHp - cDmg);
+          if (branchId === 'hh_charm' || activeCombos.has('mc_jade_body')) {
+            const gHeal = Math.round(pStats.hp * 0.10);
+            pHp = Math.min(pStats.hp, pHp + gHeal);
+            spawnBattleNum('hero', `护体 +${fmt(gHeal)}`, 'heal');
+          }
+          if (window.BATTLE_VFX) BATTLE_VFX.slash(true, '#fde047', true);
+          spawnBattleNum('boss', `卸力反击 -${fmt(cDmg)}`, 'combo');
+          setCallout(`🛡 <b class="c-gold">护体格挡成功！</b>减伤 65% 并反斩 <b>${fmt(cDmg)}</b> 伤害！`);
+          damageBossPoise(1);
+        } else {
+          setCallout(`${cfg.enemyName}${isBossHeavy ? '<span class="c-red">【蓄力必杀】</span>' : (isCrit ? '<span class="c-red">暴击</span>' : '猛攻')}造成 <b>${fmt(dmg)}</b> 伤害`);
+        }
       }
 
       updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
+      renderBossTacticalUI();
+      renderSkillDeck();
     }
 
     function triggerBeastUltList(beastList, isHeroSide, onDone) {
@@ -1430,17 +2062,15 @@
           return;
         }
         const { cfg: bCfg, stars } = beastList[idx++];
-        const starMult = GAME_DATA.getBeastStarMult(stars);
         const tier = GAME_DATA.GACHA_TIERS[bCfg.tier];
         const atkStats = isHeroSide ? pStats : bStats;
         const defStats = isHeroSide ? bStats : pStats;
         const defSide = isHeroSide ? 'boss' : 'hero';
+        if (isHeroSide) pulseAllyUnit(`ally-beast-${bCfg.id}`);
 
         SFX.beastSkill();
         showBattleCutin(bCfg.img, `${bCfg.skillName}！`, `${isHeroSide ? '我方' : '敌方'}${tier.code}灵兽 · ${bCfg.name}`, tier.color);
-        if (window.BATTLE_VFX) {
-          BATTLE_VFX.beastUltimate(bCfg.skillType, isHeroSide, tier.color);
-        }
+        if (window.BATTLE_VFX) BATTLE_VFX.beastUltimate(bCfg.skillType, isHeroSide, tier.color);
         shakeArena(bCfg.tier >= 2);
 
         if (bCfg.skillType === 'heal') {
@@ -1448,7 +2078,7 @@
           if (isHeroSide) pHp = Math.min(pStats.hp, pHp + heal);
           else bHp = Math.min(bStats.hp, bHp + heal);
           spawnBattleNum(isHeroSide ? 'hero' : 'boss', `+${fmt(heal)}`, 'heal');
-          addLog(`<span style="color:${tier.color}">【${bCfg.name}·${bCfg.skillName}】</span>回复 <span class="c-green">${fmt(heal)}</span> 生命！`);
+          setCallout(`<span style="color:${tier.color}">【${bCfg.name}·${bCfg.skillName}】</span>回复 <span class="c-green">${fmt(heal)}</span> 生命！`);
         } else {
           const isCrit = bCfg.skillType === 'dmg_crit' || (Math.random() * 100 < atkStats.crit);
           const hits = bCfg.skillType === 'double' ? 2 : 1;
@@ -1468,91 +2098,140 @@
             spawnBattleNum(isHeroSide ? 'hero' : 'boss', `+${fmt(heal)}`, 'heal');
             healText = ` 并回血 <span class="c-green">${fmt(heal)}</span>`;
           }
-          addLog(`<span style="color:${tier.color}">【${bCfg.name}·${bCfg.skillName}】</span>轰出 <b class="c-gold">${fmt(dmg)}</b> 伤害${healText}！`);
+          setCallout(`<span style="color:${tier.color}">【${bCfg.name}·${bCfg.skillName}】</span>轰出 <b>${fmt(dmg)}</b> 伤害${healText}！`);
         }
 
+        if (isHeroSide) checkFrenzyTrigger();
         updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
-        battleTimeouts.push(setTimeout(castNext, Math.round(640 / spd())));
+        battleTimeouts.push(setTimeout(castNext, Math.round(580 / spd())));
       }
       castNext();
     }
 
-    // 装配主动秘籍施放（每 2 次主角行动触发，第 1 回合立即亮招！）+ 道侣助阵（每 3 回合触发）
-    function triggerCompanionAndManualSkills(runManuals, runCompanions, onDone) {
-      const queue = [];
-      if (runManuals) {
-        (state.equippedManuals || []).forEach((mid) => {
-          const m = GAME_DATA.MANUALS.find(x => x.id === mid);
-          const info = state.manuals[mid];
-          if (m && m.type === 'active' && info) queue.push({ kind: 'manual', m, lv: info.lv || 1 });
-        });
-      }
-      if (runCompanions) {
-        (state.activeCompanions || []).forEach((cid) => {
-          const comp = GAME_DATA.COMPANIONS.find(c => c.id === cid);
-          const info = state.companions[cid];
-          if (comp && info) queue.push({ kind: 'companion', comp, lv: info.lv || 1 });
-        });
+    // 队列自动释放后排未进操作台的道侣/灵兽技能，或在自动模式下释放就绪技能槽
+    function runHeroFollowUpSkills(onDone) {
+      const autoReadySlots = state.battleAutoSkill ? skillDeck.filter(s => s.kind !== 'ult' && s.cd <= 0) : [];
+      const bgBeasts = (heroActionCount % 2 === 0)
+        ? state.deployedBeasts.filter(id => !deckBeastIds.has(id)).map(id => ({ cfg: GAME_DATA.SPIRIT_BEASTS.find(b => b.id === id), stars: state.beasts[id]?.stars || 1 })).filter(x => x.cfg)
+        : [];
+      const bgComps = (heroActionCount % 3 === 0)
+        ? (state.activeCompanions || []).filter(cid => !deckCompIds.has(cid)).map(cid => ({ comp: GAME_DATA.COMPANIONS.find(c => c.id === cid), lv: state.companions[cid]?.lv || 1 })).filter(x => x.comp)
+        : [];
+
+      let aIdx = 0;
+      function castAutoDeck() {
+        if (!battleActive || bHp <= 0 || pHp <= 0) { onDone(); return; }
+        if (aIdx < autoReadySlots.length) {
+          castDeckSlot(autoReadySlots[aIdx++], false);
+          battleTimeouts.push(setTimeout(castAutoDeck, Math.round(520 / spd())));
+          return;
+        }
+        if (bgBeasts.length) {
+          triggerBeastUltList(bgBeasts, true, castBgComps);
+        } else {
+          castBgComps();
+        }
       }
 
-      let idx = 0;
-      function castNext() {
-        if (!battleActive || bHp <= 0 || pHp <= 0 || idx >= queue.length) {
+      let cIdx = 0;
+      function castBgComps() {
+        if (!battleActive || bHp <= 0 || pHp <= 0 || cIdx >= bgComps.length) {
           onDone();
           return;
         }
-        const entry = queue[idx++];
-        if (entry.kind === 'companion') {
-          const { comp, lv } = entry;
-          const lvScale = 1 + (lv - 1) * 0.08;
-          SFX.beastSkill();
-          showBattleCutin(comp.img, `${comp.assistName}！`, `道侣助阵 · ${comp.name}`, comp.color);
-          if (comp.id === 'suqingwan') {
-            const heal = Math.round(pStats.hp * 0.15 * lvScale);
-            pHp = Math.min(pStats.hp, pHp + heal);
-            if (window.BATTLE_VFX) BATTLE_VFX.manualSkill('longevity_ring', comp.color);
-            spawnBattleNum('hero', `道侣 +${fmt(heal)}`, 'heal');
-            addLog(`<span style="color:${comp.color}">【道侣·${comp.name}·${comp.assistName}】</span>回春 <span class="c-green">${fmt(heal)}</span> 生命！`);
-          } else {
-            const mult = (comp.id === 'chixiao' ? 1.35 : comp.id === 'xinglan' ? 1.25 : 1.15) * lvScale;
-            const isCrit = comp.id === 'yunyao' || (Math.random() * 100 < pStats.crit);
-            const dmg = GAME_DATA.calcDamage(pStats.atk, bStats.def, refLv, mult, isCrit, pStats.critDmg, false);
-            bHp = Math.max(0, bHp - dmg);
-            if (window.BATTLE_VFX) BATTLE_VFX.slash(true, comp.color, isCrit);
-            spawnBattleNum('boss', `${comp.assistName} -${fmt(dmg)}`, 'combo');
-            let extra = '';
-            if (comp.id === 'xinglan') {
-              const heal = Math.round(pStats.hp * 0.08 * lvScale);
-              pHp = Math.min(pStats.hp, pHp + heal);
-              spawnBattleNum('hero', `+${fmt(heal)}`, 'heal');
-              extra = ` 并回复 <span class="c-green">${fmt(heal)}</span>`;
-            }
-            addLog(`<span style="color:${comp.color}">【道侣·${comp.name}·${comp.assistName}】</span>助阵打出 <b>${fmt(dmg)}</b> 伤害${extra}！`);
-          }
-        } else {
-          const { m, lv } = entry;
-          SFX.beastSkill();
-          showBattleCutinSvg(m.iconSvg || GAME_DATA.ICONS.manual, `${m.name}！`, `秘籍神通 · Lv.${lv}`, m.color);
-          if (window.BATTLE_VFX) BATTLE_VFX.manualSkill(m.vfx, m.color);
-          shakeArena(m.tier >= 2);
-          const val = m.baseMult + (lv - 1) * m.perLv;
-          if (m.skillType === 'heal') {
-            const heal = Math.round(pStats.hp * val);
-            pHp = Math.min(pStats.hp, pHp + heal);
-            spawnBattleNum('hero', `${m.name} +${fmt(heal)}`, 'heal');
-            addLog(`<span style="color:${m.color}">【秘籍·${m.name} Lv.${lv}】</span>运转法阵回复 <span class="c-green">${fmt(heal)}</span> 生命！`);
-          } else {
-            const isCrit = m.skillType === 'dmg_crit' || (Math.random() * 100 < pStats.crit);
-            const dmg = GAME_DATA.calcDamage(pStats.atk, bStats.def, refLv, val, isCrit, pStats.critDmg, false);
-            bHp = Math.max(0, bHp - dmg);
-            spawnBattleNum('boss', `${m.name} -${fmt(dmg)}`, isCrit ? 'ult' : 'combo');
-            addLog(`<span style="color:${m.color}">【秘籍·${m.name} Lv.${lv}】</span>施展<span style="color:${m.color}">${m.vfxLabel}</span>轰出 <b>${fmt(dmg)}</b> 伤害！`);
-          }
-        }
+        const entry = bgComps[cIdx++];
+        castCompanionAssist(entry.comp, entry.lv, 1.0);
+        checkFrenzyTrigger();
         updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
-        battleTimeouts.push(setTimeout(castNext, Math.round(560 / spd())));
+        battleTimeouts.push(setTimeout(castBgComps, Math.round(520 / spd())));
       }
-      castNext();
+
+      castAutoDeck();
+    }
+
+    function finishHeroTurn() {
+      if (!battleActive || bHp <= 0 || pHp <= 0) {
+        finishCombat(bHp <= 0, cfg);
+        return;
+      }
+      runHeroFollowUpSkills(() => {
+        if (!battleActive || bHp <= 0 || pHp <= 0) {
+          finishCombat(bHp <= 0, cfg);
+          return;
+        }
+        turn = 'boss';
+        round++;
+        battleTimeouts.push(setTimeout(nextStep, Math.round(460 / spd())));
+      });
+    }
+
+    // 玩家手动指令入口（支持：挥斧攻击 / 护体格挡反制 / 释放亮起技能）
+    function onPlayerAction(actionType, deckIdx = -1) {
+      if (!battleActive || !waitingPlayerInput) return;
+      waitingPlayerInput = false;
+      heroGuarding = false;
+      renderControls();
+      heroActionCount++;
+
+      if (actionType === 'guard') {
+        heroGuarding = true;
+        pRage = Math.min(100, pRage + 50);
+        SFX.equip();
+        if (window.BATTLE_VFX) BATTLE_VFX.manualSkill('diamond_shield', '#fbbf24');
+        spawnBattleNum('hero', '🛡护体 +50怒气', 'dodge');
+        setCallout(`🛡 来福摆出<b class="c-gold">【护体反制】</b>姿态！本回合减伤 65% 并准备反击！`);
+        updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
+        battleTimeouts.push(setTimeout(finishHeroTurn, Math.round(420 / spd())));
+      } else if (actionType === 'skill' && skillDeck[deckIdx]) {
+        const ok = castDeckSlot(skillDeck[deckIdx], true);
+        if (!ok || !battleActive || bHp <= 0 || pHp <= 0) return;
+        battleTimeouts.push(setTimeout(finishHeroTurn, Math.round(520 / spd())));
+      } else {
+        strike('hero', false);
+        if (bHp > 0 && pHp > 0 && Math.random() * 100 < pStats.combo) {
+          battleTimeouts.push(setTimeout(() => {
+            if (!battleActive || bHp <= 0 || pHp <= 0) return;
+            strike('hero', true);
+            finishHeroTurn();
+          }, Math.round(240 / spd())));
+        } else {
+          finishHeroTurn();
+        }
+      }
+    }
+
+    // 自动模式主角回合（智能识别敌方蓄力残血时自动格挡）
+    function runAutoHeroTurn() {
+      if (!battleActive || bHp <= 0 || pHp <= 0) {
+        finishCombat(bHp <= 0, cfg);
+        return;
+      }
+      heroGuarding = false;
+      heroActionCount++;
+      if (bossIntent === 'heavy' && pHp < pStats.hp * 0.55 && pRage < 100) {
+        heroGuarding = true;
+        pRage = Math.min(100, pRage + 50);
+        if (window.BATTLE_VFX) BATTLE_VFX.manualSkill('diamond_shield', '#fbbf24');
+        spawnBattleNum('hero', '🛡自动护体', 'dodge');
+        setCallout(`🛡 来福预判敌方必杀，自动开启【护体反制】！`);
+        updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
+        battleTimeouts.push(setTimeout(finishHeroTurn, Math.round(380 / spd())));
+        return;
+      }
+      strike('hero', false);
+      if (!battleActive || bHp <= 0 || pHp <= 0) {
+        finishCombat(bHp <= 0, cfg);
+        return;
+      }
+      if (Math.random() * 100 < pStats.combo) {
+        battleTimeouts.push(setTimeout(() => {
+          if (!battleActive || bHp <= 0 || pHp <= 0) return;
+          strike('hero', true);
+          finishHeroTurn();
+        }, Math.round(230 / spd())));
+      } else {
+        finishHeroTurn();
+      }
     }
 
     function nextStep() {
@@ -1562,67 +2241,113 @@
         return;
       }
 
-      const attacker = turn;
-      const atkStats = attacker === 'hero' ? pStats : bStats;
-      strike(attacker, false);
-      if (attacker === 'hero') heroActionCount++;
-      else enemyActionCount++;
-
-      const advanceTurn = () => {
-        if (!battleActive || bHp <= 0 || pHp <= 0) {
-          finishCombat(bHp <= 0, cfg);
+      if (turn === 'hero') {
+        heroGuarding = false;
+        if (getEquippedManualLv('m_chaos_sutra') >= 4) {
+          pRage = Math.min(100, pRage + 12);
+          updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
+        }
+        // 每轮主角行动前，技能冷却 -1
+        skillDeck.forEach(s => { if (s.cd > 0) s.cd -= 1; });
+        renderBossTacticalUI();
+        if (!state.battleAutoSkill) {
+          waitingPlayerInput = true;
+          renderControls();
+          setCallout(bossIntent === 'heavy'
+            ? `🔥 <b class="c-red">敌方蓄力必杀！</b>快用技能<b>破防打断</b>，或点<b>护体反制</b>硬抗！`
+            : `✨ <b>你的回合！</b>选择挥斧、护体或下方技能`);
           return;
         }
-        turn = attacker === 'hero' ? 'boss' : 'hero';
+        renderControls();
+        runAutoHeroTurn();
+        return;
+      }
+
+      // 敌方回合：先判定是否处于【破防眩晕】！
+      if (bossStunned > 0) {
+        bossStunned -= 1;
+        bossPoise = bossMaxPoise;
+        if (bossVulnTurns > 0) bossVulnTurns -= 1;
+        bossIntent = 'normal';
+        setCallout(`💫 ${cfg.enemyName}处于<b class="c-gold">破防眩晕</b>，错失本回合行动！`);
+        renderBossTacticalUI();
+        turn = 'hero';
         round++;
-        battleTimeouts.push(setTimeout(nextStep, Math.round(420 / spd())));
-      };
+        battleTimeouts.push(setTimeout(nextStep, Math.round(520 / spd())));
+        return;
+      }
 
-      const afterStrike = () => {
+      enemyActionCount++;
+      const afterBossStrike = () => {
         if (!battleActive || bHp <= 0 || pHp <= 0) {
           finishCombat(bHp <= 0, cfg);
           return;
         }
-        if (attacker === 'hero') {
-          const runManuals = (heroActionCount % 2 === 1);
-          const runCompanions = (heroActionCount % 3 === 0);
-          const runExtraSkills = () => {
-            if (runManuals || runCompanions) {
-              triggerCompanionAndManualSkills(runManuals, runCompanions, advanceTurn);
-            } else {
-              advanceTurn();
-            }
-          };
-          if (state.deployedBeasts.length > 0 && heroActionCount % 2 === 0) {
-            const list = state.deployedBeasts.map(id => ({
-              cfg: GAME_DATA.SPIRIT_BEASTS.find(b => b.id === id),
-              stars: state.beasts[id]?.stars || 1
-            })).filter(x => x.cfg);
-            battleTimeouts.push(setTimeout(() => triggerBeastUltList(list, true, runExtraSkills), Math.round(240 / spd())));
-          } else {
-            runExtraSkills();
+        const toHeroTurn = () => {
+          if (!battleActive || bHp <= 0 || pHp <= 0) {
+            finishCombat(bHp <= 0, cfg);
+            return;
           }
-        } else if (attacker === 'boss' && cfg.enemyBeast && enemyActionCount % 2 === 0) {
+          if (bossVulnTurns > 0) bossVulnTurns -= 1;
+          // 规划 Boss 下回合意图：每 3 回合预告一次【🔥蓄力必杀】！
+          bossIntent = ((enemyActionCount + 1) % 3 === 0) ? 'heavy' : 'normal';
+          heroGuarding = false;
+          renderBossTacticalUI();
+          turn = 'hero';
+          round++;
+          battleTimeouts.push(setTimeout(nextStep, Math.round(420 / spd())));
+        };
+        const runBossTrait = () => {
+          if (!battleActive || bHp <= 0 || pHp <= 0) {
+            finishCombat(bHp <= 0, cfg);
+            return;
+          }
+          if (cfg.trait && cfg.trait.id === 'vamp' && enemyActionCount % 2 === 0) {
+            const heal = Math.round(bStats.hp * 0.09);
+            bHp = Math.min(bStats.hp, bHp + heal);
+            if (window.BATTLE_VFX) BATTLE_VFX.beastUltimate('blast', true, '#34d399');
+            spawnBattleNum('boss', `再生 +${fmt(heal)}`, 'heal');
+            setCallout(`${cfg.enemyName}触发<span class="c-green">【嗜血再生】</span>回复 <b>${fmt(heal)}</b> 生命！`);
+            updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
+            battleTimeouts.push(setTimeout(toHeroTurn, Math.round(360 / spd())));
+            return;
+          }
+          if (cfg.trait && cfg.trait.id === 'tribulation' && enemyActionCount % 2 === 0) {
+            const thunderDmg = GAME_DATA.calcDamage(bStats.atk, pStats.def, refLv, 0.72, false, 1.5, false);
+            pHp = Math.max(0, pHp - thunderDmg);
+            SFX.beastSkill();
+            if (window.BATTLE_VFX) BATTLE_VFX.beastUltimate('thunder', false, '#c084fc');
+            shakeArena(true);
+            spawnBattleNum('hero', `天雷 -${fmt(thunderDmg)}`, 'ult');
+            setCallout(`<span style="color:#c084fc">⚡【九霄天劫】</span>降下紫雷，轰击来福造成 <b>${fmt(thunderDmg)}</b> 伤害！`);
+            updateBattleBars(pHp, pStats.hp, bHp, bStats.hp, pRage);
+            battleTimeouts.push(setTimeout(toHeroTurn, Math.round(420 / spd())));
+            return;
+          }
+          toHeroTurn();
+        };
+        if (cfg.enemyBeast && enemyActionCount % 2 === 0) {
           battleTimeouts.push(setTimeout(() => {
-            triggerBeastUltList([{ cfg: cfg.enemyBeast, stars: 2 }], false, advanceTurn);
+            triggerBeastUltList([{ cfg: cfg.enemyBeast, stars: 2 }], false, runBossTrait);
           }, Math.round(240 / spd())));
         } else {
-          advanceTurn();
+          runBossTrait();
         }
       };
 
-      if (bHp > 0 && pHp > 0 && Math.random() * 100 < atkStats.combo) {
+      strike('boss', false);
+      if (bHp > 0 && pHp > 0 && Math.random() * 100 < bStats.combo) {
         battleTimeouts.push(setTimeout(() => {
           if (!battleActive || bHp <= 0 || pHp <= 0) return;
-          strike(attacker, true);
-          afterStrike();
+          strike('boss', true);
+          afterBossStrike();
         }, Math.round(230 / spd())));
       } else {
-        afterStrike();
+        afterBossStrike();
       }
     }
 
-    battleTimeouts.push(setTimeout(nextStep, 320));
+    battleTimeouts.push(setTimeout(nextStep, 260));
   }
 
   function updateBattleBars(pHp, pMax, bHp, bMax, rage = 0) {
@@ -1635,11 +2360,19 @@
   }
 
   function finishCombat(won, cfg) {
+    if (!battleActive) return;
+    battleActive = false;
+    battleManualAttackHook = null;
+    battleTimeouts.forEach(clearTimeout);
+    battleTimeouts = [];
+    const ctrlPanel = $('battle-control-panel');
+    if (ctrlPanel) ctrlPanel.classList.add('hidden');
     const resBox = $('battle-result');
     resBox.classList.remove('hidden');
 
     if (won) {
       SFX.victory();
+      addSectContrib(18);
       const extraNote = cfg.onWin ? (cfg.onWin() || '') : '';
       saveState();
       resBox.innerHTML = `
@@ -1655,26 +2388,34 @@
           <button class="btn-primary" id="btn-battle-next">${cfg.nextLabel}</button>
         </div>
       `;
-      $('btn-battle-back').onclick = closeBattle;
+      $('btn-battle-back').onclick = () => { closeBattle(); if (cfg.onAfterWinBack) cfg.onAfterWinBack(); };
       $('btn-battle-next').onclick = () => { closeBattle(); if (cfg.onNext) cfg.onNext(); };
     } else {
       SFX.defeat();
       if (cfg.onLose) cfg.onLose();
       saveState();
+      const counterTip = cfg.trait
+        ? `<div class="res-counter-box"><b>破局思路：</b>${cfg.trait.counterTip}</div>`
+        : `<div class="res-tip">回去砍树换装、加入宗门、搭配队伍或升级功法秘籍，即可轻松反杀！</div>`;
       resBox.innerHTML = `
-        <div class="res-title lose">💥 惜败！战力差了一点点</div>
-        <div class="res-tip">回去砍树换装、加入宗门、激活道侣羁绊或升级功法秘籍，即可轻松反杀！</div>
+        <div class="res-title lose">${cfg.mode === 'tribulation' ? '⚡ 渡劫暂未成功，修为未损！' : '💥 惜败！战力差了一点点'}</div>
+        ${counterTip}
         <div class="res-actions">
+          ${isUnlocked('gacha') ? '<button class="btn-secondary" id="btn-lose-team">调整队伍</button>' : ''}
+          ${isUnlocked('manual') ? '<button class="btn-secondary" id="btn-lose-man">换装功法</button>' : ''}
           <button class="btn-primary" id="btn-battle-back">回去变强</button>
         </div>
       `;
       $('btn-battle-back').onclick = closeBattle;
+      if ($('btn-lose-team')) $('btn-lose-team').onclick = () => { closeBattle(); openTeamModal(); };
+      if ($('btn-lose-man')) $('btn-lose-man').onclick = () => { closeBattle(); openManualModal('equip'); };
     }
     renderAll();
   }
 
   function closeBattle() {
     battleActive = false;
+    battleManualAttackHook = null;
     battleTimeouts.forEach(clearTimeout);
     battleTimeouts = [];
     if (window.BATTLE_VFX) BATTLE_VFX.stop();
@@ -1695,6 +2436,7 @@
       showToast('达到 Lv.4 解锁【宗门心法】！（右上角调试可一键升级）');
       return;
     }
+    sectTab = state.sectId ? 'hall' : 'choose';
     renderSectModal();
     $('sect-modal').classList.remove('hidden');
   }
@@ -1710,10 +2452,61 @@
     const oldCP = getPlayerCP();
     state.stones -= cost;
     state.sectId = sectId;
+    state.sectBranch = null; // 转投宗门后可重新任选新宗门专精分支
+    sectTab = 'hall';
     const sect = GAME_DATA.SECTS.find(s => s.id === sectId);
     SFX.unlockFanfare();
     const diff = getPlayerCP() - oldCP;
     showToast(`已拜入【${sect.name}】！${diff !== 0 ? `战力 ${diff > 0 ? '+' : ''}${fmt(diff)}` : ''}`);
+    saveState();
+    renderAll();
+    renderSectModal();
+  }
+
+  function promoteSectRank() {
+    if (!state.sectId) return;
+    const curRank = state.sectRank || 0;
+    const nextRank = GAME_DATA.SECT_RANKS[curRank + 1];
+    if (!nextRank) return;
+    if ((state.sectContrib || 0) < nextRank.needContrib) {
+      showToast(`宗门贡献不足（需 ${nextRank.needContrib}，砍树、历练与双修均可获取）`);
+      return;
+    }
+    const oldCP = getPlayerCP();
+    state.sectRank = curRank + 1;
+    SFX.unlockFanfare();
+    showToast(`晋升【${nextRank.name}】！战力 +${fmt(getPlayerCP() - oldCP)}`);
+    saveState();
+    renderAll();
+    renderSectModal();
+  }
+
+  function selectSectBranch(branchId) {
+    if ((state.sectRank || 0) < 1) {
+      showToast('晋升【内门精英】后即可任选宗门专精分支！');
+      return;
+    }
+    const oldCP = getPlayerCP();
+    state.sectBranch = branchId;
+    SFX.equip();
+    const br = getSectBranchCfg();
+    const diff = getPlayerCP() - oldCP;
+    showToast(`已专精【${br ? br.name : ''}】！${diff !== 0 ? `战力 ${diff > 0 ? '+' : ''}${fmt(diff)}` : ''}`);
+    saveState();
+    renderAll();
+    renderSectModal();
+  }
+
+  function claimSectStipend() {
+    if (!state.sectId || state.sectStipendClaimed) return;
+    const rankCfg = getSectRankCfg();
+    const stones = Math.round(rankCfg.stipendStones * GAME_DATA.powerCurve(state.level) * 0.45 + rankCfg.stipendStones);
+    state.stones += stones;
+    state.peaches += 10 + (state.sectRank || 0) * 4;
+    addSectContrib(30);
+    state.sectStipendClaimed = true;
+    SFX.victory();
+    showToast(`领取宗门俸禄：+${fmt(stones)}灵石、+${10 + (state.sectRank || 0) * 4}仙桃、+30贡献！`);
     saveState();
     renderAll();
     renderSectModal();
@@ -1744,38 +2537,81 @@
     const curSect = state.sectId ? GAME_DATA.SECTS.find(s => s.id === state.sectId) : null;
     const ultLv = state.ultLevel || 1;
     const ultCost = getUltUpgradeCost(ultLv);
-    const activeBonds = getActiveBonds().filter(b => b.kind === 'sect');
+    const rankCfg = getSectRankCfg();
+    const nextRank = GAME_DATA.SECT_RANKS[(state.sectRank || 0) + 1] || null;
+    const contrib = state.sectContrib || 0;
 
-    let curBannerHtml = '';
-    if (curSect) {
-      const canUp = ultLv < 10 && state.stones >= ultCost;
-      curBannerHtml = `
-        <div class="sect-current-card" style="--sc-color:${curSect.color}">
-          <div class="scc-head">
-            <div>
-              <span class="scc-pill">${curSect.tag}</span>
-              <b style="color:${curSect.color}">${curSect.name}</b>
-            </div>
-            <span class="scc-lv">必杀 Lv.${ultLv}/10</span>
+    const tabsHtml = curSect ? `
+      <div class="clean-tabs">
+        <button class="clean-tab ${sectTab === 'hall' ? 'active' : ''}" data-sect-tab="hall">宗门修行</button>
+        <button class="clean-tab ${sectTab === 'choose' ? 'active' : ''}" data-sect-tab="choose">三宗切换</button>
+      </div>
+    ` : '';
+
+    if (curSect && sectTab === 'hall') {
+      const canUpUlt = ultLv < 10 && state.stones >= ultCost;
+      const canPromote = nextRank && contrib >= nextRank.needContrib;
+      const rankPct = nextRank ? Math.min(100, Math.round((contrib / nextRank.needContrib) * 100)) : 100;
+      const branchLocked = (state.sectRank || 0) < 1;
+
+      const heroHasPrimary = canPromote || !state.sectStipendClaimed;
+      const heroActBtn = canPromote
+        ? `<button class="cr-btn gold sh-act" id="btn-sect-promote">晋升${nextRank.name}</button>`
+        : (!state.sectStipendClaimed
+          ? `<button class="cr-btn gold sh-act" id="btn-sect-stipend">领俸禄</button>`
+          : (nextRank
+            ? `<button class="cr-btn sh-act" id="btn-sect-promote" disabled>差${nextRank.needContrib - contrib}贡献</button>`
+            : `<button class="cr-btn sh-act" disabled>圣子圆满</button>`));
+
+      const branchesHtml = (curSect.branches || []).map((br) => {
+        const picked = state.sectBranch === br.id;
+        return `
+          <div class="cb-item ${picked ? 'active' : ''} ${branchLocked ? 'locked' : ''}" style="--sc-color:${curSect.color}" data-pick-branch="${br.id}">
+            <b>${br.name}</b>
+            <small>${br.desc}</small>
           </div>
-          <div class="scc-ult-name">宗门奥义 · ${curSect.ultName}</div>
-          <div class="scc-ult-desc">${curSect.ultDesc(ultLv)}</div>
-          <div class="scc-foot">
-            <span class="scc-bond-tip">${activeBonds.length ? `✨ 已激活宗门羁绊：${activeBonds.map(b => b.name).join('、')}` : '提示：搭配同宗门道侣可激活额外羁绊'}</span>
-            <button class="cm-btn ${canUp ? 'cm-btn-gold' : 'cm-btn-ghost'} scc-up-btn" id="btn-sect-ult-up" ${ultLv >= 10 ? 'disabled' : ''}>
-              <span>${ultLv >= 10 ? '神通圆满' : '升级奥义'}</span>
-              ${ultLv < 10 ? `<small>${fmt(ultCost)} 灵石</small>` : ''}
-            </button>
+        `;
+      }).join('');
+
+      $('sect-modal-body').innerHTML = `
+        ${tabsHtml}
+        <div class="sect-hero">
+          <div class="sh-left">
+            <div class="sh-name" style="color:${curSect.color}">${curSect.name}</div>
+            <div class="sh-rank"><b>${rankCfg.name}</b> · 贡献 ${contrib}${nextRank ? `/${nextRank.needContrib}` : ' 圆满'}</div>
           </div>
+          ${heroActBtn}
+        </div>
+        <div class="rank-prog-bar" style="margin:-6px 0 14px"><i style="width:${rankPct}%;background:${curSect.color}"></i></div>
+
+        <div class="clean-sec-title">流派专精${branchLocked ? '（内门解锁）' : ''}</div>
+        <div class="clean-branch-row">${branchesHtml}</div>
+
+        <div class="clean-ult-row">
+          <div class="cur-left">
+            <b>奥义 · ${curSect.ultName} Lv.${ultLv}</b>
+            <small>${curSect.ultDesc(ultLv)}</small>
+          </div>
+          <button class="cr-btn ${(!heroHasPrimary && canUpUlt) ? 'gold' : ''}" id="btn-sect-ult-up" ${ultLv >= 10 ? 'disabled' : ''}>
+            ${ultLv >= 10 ? '圆满' : `升级 · ${fmt(ultCost)}`}
+          </button>
         </div>
       `;
-    } else {
-      curBannerHtml = `<div class="sect-empty-tip">尚未拜入宗门 · 首次入门<b>免费</b>，日后可随时消耗 200 灵石转投流派（保留奥义等级）</div>`;
+
+      $('sect-modal-body').querySelectorAll('[data-sect-tab]').forEach(btn => {
+        btn.onclick = () => { sectTab = btn.dataset.sectTab; renderSectModal(); };
+      });
+      if ($('btn-sect-stipend')) $('btn-sect-stipend').onclick = claimSectStipend;
+      if ($('btn-sect-promote')) $('btn-sect-promote').onclick = promoteSectRank;
+      if ($('btn-sect-ult-up')) $('btn-sect-ult-up').onclick = upgradeSectUlt;
+      $('sect-modal-body').querySelectorAll('[data-pick-branch]').forEach(el => {
+        el.onclick = () => selectSectBranch(el.dataset.pickBranch);
+      });
+      return;
     }
 
     const listHtml = GAME_DATA.SECTS.map((s) => {
       const isCur = state.sectId === s.id;
-      const synComps = GAME_DATA.COMPANIONS.filter(c => c.sectSynergy === s.id);
       const statsHtml = (s.shortStats || []).map(line => `<div class="sc3-stat">${line}</div>`).join('');
       return `
         <div class="sect-card-3 ${isCur ? 'joined' : ''}" style="--sc-color:${s.color}">
@@ -1784,20 +2620,21 @@
           <div class="sc3-tag">${s.tag}</div>
           <div class="sc3-stats">${statsHtml}</div>
           <div class="sc3-ult"><small>奥义</small><b>${s.ultName}</b></div>
-          ${synComps.length ? `<div class="sc3-syn">配:${synComps.map(c => c.name.slice(0, 2)).join('/')}</div>` : ''}
-          <button class="cm-btn ${isCur ? 'cm-btn-ghost' : 'cm-btn-jade'} sc3-btn" data-join-sect="${s.id}" ${isCur ? 'disabled' : ''}>
-            <span>${isCur ? '已拜入' : (state.sectId ? '转投200' : '选此宗')}</span>
+          <button class="cr-btn ${isCur ? '' : 'gold'}" style="width:100%;margin-top:4px;padding:6px 0" data-join-sect="${s.id}" ${isCur ? 'disabled' : ''}>
+            ${isCur ? '当前宗门' : (state.sectId ? '转投 200' : '拜入')}
           </button>
         </div>
       `;
     }).join('');
 
     $('sect-modal-body').innerHTML = `
-      ${curBannerHtml}
+      ${tabsHtml}
+      ${!curSect ? '<div class="clean-sec-title">择一仙门拜师 · 首次免费入门</div>' : ''}
       <div class="sect-row-3">${listHtml}</div>
     `;
-    const upBtn = $('btn-sect-ult-up');
-    if (upBtn) upBtn.onclick = upgradeSectUlt;
+    $('sect-modal-body').querySelectorAll('[data-sect-tab]').forEach(btn => {
+      btn.onclick = () => { sectTab = btn.dataset.sectTab; renderSectModal(); };
+    });
     $('sect-modal-body').querySelectorAll('[data-join-sect]').forEach(btn => {
       btn.onclick = () => joinOrSwitchSect(btn.dataset.joinSect);
     });
@@ -1837,15 +2674,164 @@
   }
 
   function checkPendingEncounter() {
-    if (!state.pendingEncounter) return;
     if (battleActive || !$('compare-overlay').classList.contains('hidden')) return;
-    const cid = state.pendingEncounter;
-    const comp = GAME_DATA.COMPANIONS.find(c => c.id === cid);
-    if (!comp || state.companions[cid]) {
-      state.pendingEncounter = null;
+    if (state.pendingEncounter) {
+      const cid = state.pendingEncounter;
+      const comp = GAME_DATA.COMPANIONS.find(c => c.id === cid);
+      if (!comp || state.companions[cid]) {
+        state.pendingEncounter = null;
+      } else {
+        openEncounterModal(comp);
+        return;
+      }
+    }
+    if (state.pendingChopEvent) {
+      const evId = state.pendingChopEvent;
+      state.pendingChopEvent = null;
+      openChopEventModal(evId);
+    }
+  }
+
+  // ============================================================
+  // 砍树随机奇遇事件弹窗（云游黑市仙商 / 太古炼丹炉 / 上古秘境裂缝）
+  // ============================================================
+  function openChopEventModal(eventId) {
+    const p = GAME_DATA.powerCurve(state.level);
+    SFX.unlockFanfare();
+
+    if (eventId === 'merchant') {
+      const cost1 = Math.max(60, Math.round(95 * p));
+      const cost2 = Math.max(90, Math.round(145 * p));
+      const deal2IsShard = isUnlocked('manual');
+      $('encounter-modal-body').innerHTML = `
+        <div class="encounter-card event-card" style="--ec-color:#fbbf24">
+          <div class="ec-badge">云游奇遇 · 黑市仙商</div>
+          <div class="ev-seal" style="border-color:#fbbf24;color:#fde047">商</div>
+          <div class="ec-name" style="color:#fde047">云游黑市仙商</div>
+          <div class="ec-story">“小友砍树好气运！老夫途经此山，特将压箱底珍宝五折相让，过了这村可没这店咯~”</div>
+          <div class="ev-choices">
+            <button class="cm-btn ${state.stones >= cost1 ? 'cm-btn-gold' : 'cm-btn-ghost'} ev-choice-btn" id="btn-ev-m1">
+              <span>五折购 24 颗仙桃</span>
+              <small>仅需 ${fmt(cost1)} 灵石（现有 ${fmt(state.stones)}）</small>
+            </button>
+            <button class="cm-btn ${state.stones >= cost2 ? 'cm-btn-jade' : 'cm-btn-ghost'} ev-choice-btn" id="btn-ev-m2">
+              <span>${deal2IsShard ? '抢购 3 张秘籍残页' : '抢购 22 枚仙玉璧'}</span>
+              <small>仅需 ${fmt(cost2)} 灵石</small>
+            </button>
+            <button class="cm-btn cm-btn-ghost ev-choice-btn" id="btn-ev-close"><span>囊中羞涩，告辞</span></button>
+          </div>
+        </div>
+      `;
+      $('encounter-modal').classList.remove('hidden');
+      $('btn-ev-m1').onclick = () => {
+        if (state.stones < cost1) { showToast(`灵石不足（需 ${fmt(cost1)} 灵石）`); return; }
+        state.stones -= cost1;
+        state.peaches += 24;
+        SFX.victory();
+        $('encounter-modal').classList.add('hidden');
+        spawnFloatingText('购得仙桃 +24！', '#4ade80', 50, 32, true);
+        saveState(); renderAll();
+      };
+      $('btn-ev-m2').onclick = () => {
+        if (state.stones < cost2) { showToast(`灵石不足（需 ${fmt(cost2)} 灵石）`); return; }
+        state.stones -= cost2;
+        if (deal2IsShard) {
+          state.manualShards += 3;
+          spawnFloatingText('抢得秘籍残页 +3！', '#fde047', 50, 32, true);
+        } else {
+          state.jade += 22;
+          spawnFloatingText('抢得仙玉璧 +22！', '#4ade80', 50, 32, true);
+        }
+        SFX.victory();
+        $('encounter-modal').classList.add('hidden');
+        saveState(); renderAll();
+      };
+      $('btn-ev-close').onclick = () => $('encounter-modal').classList.add('hidden');
       return;
     }
-    openEncounterModal(comp);
+
+    if (eventId === 'furnace') {
+      $('encounter-modal-body').innerHTML = `
+        <div class="encounter-card event-card" style="--ec-color:#fb923c">
+          <div class="ec-badge">机缘一搏 · 太古炼丹炉</div>
+          <div class="ev-seal" style="border-color:#fb923c;color:#fdba74">丹</div>
+          <div class="ec-name" style="color:#fdba74">无主太古丹炉</div>
+          <div class="ec-story">“仙树根下竟藏着一座仍在吐火的古丹炉！投入 8 颗仙桃催火开炉，65% 炼成绝世仙丹，35% 当场炸炉！”</div>
+          <div class="ev-choices">
+            <button class="cm-btn ${state.peaches >= 8 ? 'cm-btn-gold' : 'cm-btn-ghost'} ev-choice-btn" id="btn-ev-f1">
+              <span>投入 8 仙桃 · 催火开炉！</span>
+              <small>大成可获 24仙桃 + 20玉璧 + 残页/海量修为</small>
+            </button>
+            <button class="cm-btn cm-btn-ghost ev-choice-btn" id="btn-ev-close"><span>太危险了，悄悄溜走</span></button>
+          </div>
+        </div>
+      `;
+      $('encounter-modal').classList.remove('hidden');
+      $('btn-ev-f1').onclick = () => {
+        if (state.peaches < 8) { showToast('仙桃不足 8 颗，无法催火！'); return; }
+        state.peaches -= 8;
+        $('encounter-modal').classList.add('hidden');
+        if (Math.random() < 0.65) {
+          const expG = Math.round(GAME_DATA.expForLevel(state.level) * 0.45);
+          state.peaches += 24;
+          state.jade += 20;
+          if (isUnlocked('manual')) state.manualShards += 2;
+          gainExp(expG);
+          SFX.victory();
+          spawnFloatingText('🔥 丹成极品！+24仙桃 +20玉璧 +海量修为', '#fde047', 50, 30, true);
+        } else {
+          const consStones = Math.round(70 * p);
+          state.stones += consStones;
+          SFX.defeat();
+          triggerScreenShake(true);
+          spawnFloatingText(`💥 轰隆炸炉！来福卷毛炸蓬了（拾得 +${fmt(consStones)}灵石）`, '#fb7185', 50, 30, true);
+        }
+        saveState(); renderAll();
+      };
+      $('btn-ev-close').onclick = () => $('encounter-modal').classList.add('hidden');
+      return;
+    }
+
+    // rift：上古秘境裂缝（二选一纯福利机缘）
+    const riftStones = Math.round(180 * p);
+    const riftExp = Math.round(GAME_DATA.expForLevel(state.level) * 0.42);
+    const giveShard = isUnlocked('manual');
+    $('encounter-modal-body').innerHTML = `
+      <div class="encounter-card event-card" style="--ec-color:#38bdf8">
+        <div class="ec-badge">仙途奇遇 · 上古秘境裂缝</div>
+        <div class="ev-seal" style="border-color:#38bdf8;color:#7dd3fc">秘</div>
+        <div class="ec-name" style="color:#7dd3fc">灵气秘境裂缝</div>
+        <div class="ec-story">“一斧震开空间裂缝，前方分出两条灵道，裂缝转瞬即逝，速择其一！”</div>
+        <div class="ev-choices">
+          <button class="cm-btn cm-btn-jade ev-choice-btn" id="btn-ev-r1">
+            <span>左道 · 采撷灵脉仙桃</span>
+            <small>立即获得 +${fmt(riftStones)} 灵石 & +15 仙桃</small>
+          </button>
+          <button class="cm-btn cm-btn-gold ev-choice-btn" id="btn-ev-r2">
+            <span>右道 · 参悟上古石碑</span>
+            <small>立即获得 +${fmt(riftExp)} 修为 & ${giveShard ? '+2 秘籍残页' : '+16 玉璧'}</small>
+          </button>
+        </div>
+      </div>
+    `;
+    $('encounter-modal').classList.remove('hidden');
+    $('btn-ev-r1').onclick = () => {
+      state.stones += riftStones;
+      state.peaches += 15;
+      SFX.victory();
+      $('encounter-modal').classList.add('hidden');
+      spawnFloatingText(`+${fmt(riftStones)}灵石 +15仙桃`, '#4ade80', 50, 32, true);
+      saveState(); renderAll();
+    };
+    $('btn-ev-r2').onclick = () => {
+      gainExp(riftExp);
+      if (giveShard) state.manualShards += 2;
+      else state.jade += 16;
+      SFX.victory();
+      $('encounter-modal').classList.add('hidden');
+      spawnFloatingText(`+${fmt(riftExp)}修为 ${giveShard ? '+2残页' : '+16玉璧'}`, '#fde047', 50, 32, true);
+      saveState(); renderAll();
+    };
   }
 
   function openEncounterModal(comp) {
@@ -1910,6 +2896,7 @@
       showToast('达到 Lv.5 解锁【出战队伍】（灵兽与道侣编队）！');
       return;
     }
+    selectedCompId = null;
     if (tab) teamTab = tab;
     else if (!isUnlocked('gacha') && isUnlocked('companion')) teamTab = 'companions';
     renderTeamModal();
@@ -2038,19 +3025,30 @@
     if (!$('team-modal').classList.contains('hidden')) renderTeamModal();
 
     const cpDiff = getPlayerCP() - oldCP;
-    $('info-modal-title').textContent = `缔结双修契约 · ${comp.name}`;
-    $('info-modal-body').innerHTML = `
-      <div class="comp-detail-sheet" style="--cc-color:${comp.color}">
-        <div class="cds-portrait"><img src="${comp.img}" alt="${comp.name}" /></div>
-        <div class="ds-quote">${comp.pledgeLine || `「既赠绝世秘籍，此生愿与你结契同修！」`}</div>
-        <div class="ds-crit-tag">已结契 · 道侣属性永久 +15% · 双修已开启${cpDiff > 0 ? `（战力 +${fmt(cpDiff)}）` : ''}</div>
-        <div class="mds-actions">
-          <button class="cm-btn cm-btn-ghost mds-btn" id="btn-pl-back"><span>返回详情</span></button>
-          <button class="cm-btn cm-btn-pink mds-btn" id="btn-pl-dual"><span>☯ 立即双修</span></button>
+    selectedCompId = cid;
+    $('team-modal').classList.remove('hidden');
+    $('team-modal-body').innerHTML = `
+      <div class="inline-view-enter">
+        <div class="inline-back-bar">
+          <button class="ibb-btn" id="btn-pl-back">‹ 返回 ${comp.name}</button>
+          <span class="ibb-tag">缔结双修契约</span>
+        </div>
+        <div class="comp-detail-sheet" style="--cc-color:${comp.color}">
+          <div class="cd-hero-wrap" style="width:176px;height:176px">
+            <img src="${comp.img}" alt="${comp.name}" />
+            <div class="cd-hero-cap"><b>${comp.name}</b><span>已结契</span></div>
+          </div>
+          <div class="ds-quote">${comp.pledgeLine || `「既赠绝世秘籍，此生愿与你结契同修！」`}</div>
+          <div class="cd-stat-line">永久属性 +15% · 激活同心合体技${cpDiff > 0 ? ` · 战力 +${fmt(cpDiff)}` : ''}</div>
+          <div class="mds-actions" style="width:100%">
+            <button class="cr-btn" id="btn-pl-back2">返回</button>
+            <button class="cr-btn gold" id="btn-pl-dual">☯ 立即双修</button>
+          </div>
         </div>
       </div>
     `;
     $('btn-pl-back').onclick = () => openCompanionDetail(cid);
+    $('btn-pl-back2').onclick = () => openCompanionDetail(cid);
     $('btn-pl-dual').onclick = () => doDualCultivation(cid);
   }
 
@@ -2062,28 +3060,34 @@
     const reqManual = GAME_DATA.MANUALS.find(m => m.id === comp.pledgeManualId);
     const hasManual = !reqManual || !!state.manuals[reqManual.id];
 
-    // 门槛 1：好感度不足 Lv.4，道侣婉拒（不消耗次数）
+    // 门槛 1：好感度不足 Lv.4，道侣婉拒（同窗内联展示，不套娃）
     if ((info.lv || 1) < DUAL_CULT_MIN_LV) {
       SFX.dodge();
       const upCost = getCompUpgradeCost(info.lv || 1);
       const canUp = state.peaches >= upCost.peaches && state.stones >= upCost.stones;
-      $('info-modal-title').textContent = `${comp.name} 婉拒了你的邀请`;
-      $('info-modal-body').innerHTML = `
-        <div class="comp-detail-sheet" style="--cc-color:${comp.color}">
-          <div class="cds-portrait"><img src="${comp.img}" alt="${comp.name}" /></div>
-          <div class="ds-quote">${comp.rejectLine}</div>
-          <div class="mi-locked-bar">开启双修条件：好感达 <b class="c-gold">Lv.${DUAL_CULT_MIN_LV}</b>（当前 Lv.${info.lv}）并献上《${reqManual ? reqManual.name : '绝世功法'}》孤本</div>
-          <div class="mds-actions">
-            <button class="cm-btn cm-btn-ghost mds-btn" id="btn-rej-back"><span>先退下</span></button>
-            <button class="cm-btn ${canUp ? 'cm-btn-gold' : 'cm-btn-ghost'} mds-btn" id="btn-rej-gift">
-              <span>赠礼升好感</span>
-              <small>${upCost.peaches}仙桃 + ${fmt(upCost.stones)}灵石</small>
-            </button>
+      $('team-modal').classList.remove('hidden');
+      $('team-modal-body').innerHTML = `
+        <div class="inline-view-enter">
+          <div class="inline-back-bar">
+            <button class="ibb-btn" id="btn-rej-back">‹ 返回 ${comp.name}</button>
+            <span class="ibb-tag">尚未契合</span>
+          </div>
+          <div class="comp-detail-sheet" style="--cc-color:${comp.color}">
+            <div class="cd-hero-wrap" style="width:168px;height:168px">
+              <img src="${comp.img}" alt="${comp.name}" />
+              <div class="cd-hero-cap"><b>${comp.name}</b><span>Lv.${info.lv} / ${DUAL_CULT_MIN_LV}</span></div>
+            </div>
+            <div class="ds-quote">${comp.rejectLine}</div>
+            <div class="cd-sub-line">双修需好感达 Lv.${DUAL_CULT_MIN_LV} 并赠《${reqManual ? reqManual.name : '绝世功法'}》</div>
+            <div class="mds-actions" style="width:100%">
+              <button class="cr-btn" id="btn-rej-back2">先退下</button>
+              <button class="cr-btn ${canUp ? 'gold' : ''}" id="btn-rej-gift">赠礼 · ${upCost.peaches}桃 ${fmt(upCost.stones)}石</button>
+            </div>
           </div>
         </div>
       `;
-      $('info-modal').classList.remove('hidden');
       $('btn-rej-back').onclick = () => openCompanionDetail(cid);
+      $('btn-rej-back2').onclick = () => openCompanionDetail(cid);
       $('btn-rej-gift').onclick = () => {
         upgradeCompanion(cid);
         openCompanionDetail(cid);
@@ -2094,29 +3098,33 @@
     // 门槛 2：好感已够，但尚未献上心仪绝世功法结契！
     if (!info.pledged) {
       const canPledge = hasManual && state.manualShards >= PLEDGE_SHARDS_COST && state.stones >= PLEDGE_STONES_COST;
-      $('info-modal-title').textContent = `结契信物 · ${comp.name}`;
-      $('info-modal-body').innerHTML = `
-        <div class="comp-detail-sheet" style="--cc-color:${comp.color}">
-          <div class="cds-portrait"><img src="${comp.img}" alt="${comp.name}" /></div>
-          <div class="ds-quote">「心意已通，若能将绝世功法《${reqManual ? reqManual.name : '秘籍'}》孤本相赠，我便与你缔结双修之约。」</div>
-          <div class="mds-box">
-            <div class="mds-row"><span>所需功法</span><b style="color:${reqManual ? reqManual.color : '#fde68a'}">《${reqManual ? reqManual.name : '秘籍'}》(${hasManual ? '✓ 已习得' : '未习得'})</b></div>
-            <div class="mds-row"><span>拓印代价</span><b>${PLEDGE_SHARDS_COST} 秘籍残页（现有 ${state.manualShards}）+ ${PLEDGE_STONES_COST} 灵石</b></div>
-            <div class="mds-row"><span>结契奖励</span><b class="c-green">永久开启双修 + 该道侣属性 +15%</b></div>
+      $('team-modal').classList.remove('hidden');
+      $('team-modal-body').innerHTML = `
+        <div class="inline-view-enter">
+          <div class="inline-back-bar">
+            <button class="ibb-btn" id="btn-pl-topback">‹ 返回 ${comp.name}</button>
+            <span class="ibb-tag">结契信物</span>
           </div>
-          <div class="mds-actions">
-            <button class="cm-btn cm-btn-ghost mds-btn" id="btn-pl-go-man"><span>${hasManual ? '返回详情' : '去藏经阁参悟'}</span></button>
-            <button class="cm-btn ${canPledge ? 'cm-btn-pink' : 'cm-btn-ghost'} mds-btn" id="btn-pl-confirm" ${canPledge ? '' : 'disabled'}>
-              <span>献上功法结契</span>
-              <small>${PLEDGE_SHARDS_COST}残页 + ${PLEDGE_STONES_COST}灵石</small>
-            </button>
+          <div class="comp-detail-sheet" style="--cc-color:${comp.color}">
+            <div class="cd-hero-wrap" style="width:168px;height:168px">
+              <img src="${comp.img}" alt="${comp.name}" />
+              <div class="cd-hero-cap"><b>${comp.name}</b><span>Lv.${info.lv}</span></div>
+            </div>
+            <div class="ds-quote">「心意已通，若能将《${reqManual ? reqManual.name : '秘籍'}》孤本相赠，我便与你缔结双修之约。」</div>
+            <div class="cd-meta-clean">
+              <div class="cd-stat-line">《${reqManual ? reqManual.name : '秘籍'}》${hasManual ? '已习得' : '未习得'} · 需 ${PLEDGE_SHARDS_COST}残页 + ${PLEDGE_STONES_COST}灵石</div>
+              <div class="cd-sub-line">结契永久属性 +15% · 激活同心合体技</div>
+            </div>
+            <div class="mds-actions" style="width:100%">
+              <button class="cr-btn" id="btn-pl-go-man">${hasManual ? '返回' : '去藏经阁参悟'}</button>
+              <button class="cr-btn ${canPledge ? 'gold' : ''}" id="btn-pl-confirm" ${canPledge ? '' : 'disabled'}>献功法结契</button>
+            </div>
           </div>
         </div>
       `;
-      $('info-modal').classList.remove('hidden');
+      $('btn-pl-topback').onclick = () => openCompanionDetail(cid);
       $('btn-pl-go-man').onclick = () => {
         if (!hasManual) {
-          $('info-modal').classList.add('hidden');
           $('team-modal').classList.add('hidden');
           openManualModal('draw');
         } else {
@@ -2146,6 +3154,7 @@
 
     state.dualCultUsed = (state.dualCultUsed || 0) + 1;
     state.totalDualCults = (state.totalDualCults || 0) + 1;
+    addSectContrib(25);
     state.stones += stoneGain;
     if (isCrit) {
       if (info.lv < 10) {
@@ -2164,122 +3173,128 @@
     saveState();
     renderAll();
 
-    // 播放唯美仙侠双修演出浮层
+    const dualPill = $('comp-dual-pill');
+    if (dualPill) dualPill.textContent = `双修 ${getDualCultLeft()}/${getDualCultLimit()}`;
+
+    // 同窗内联播放唯美仙侠双修演出（零叠窗）
     SFX.unlockFanfare();
-    const heroForm = GAME_DATA.getHeroForm(state.level);
-    $('info-modal-title').textContent = isCrit ? '灵犀相通 · 双修大圆满' : '阴阳调和 · 双修悟道';
-    $('info-modal-body').innerHTML = `
-      <div class="dual-stage" style="--cc-color:${comp.color}">
-        <div class="ds-pair">
-          <div class="ds-ava hero"><img src="${heroForm.img}" alt="来福" /><span>来福</span></div>
-          <div class="ds-taiji ${isCrit ? 'crit' : ''}">☯</div>
-          <div class="ds-ava comp"><img src="${comp.img}" alt="${comp.name}" /><span>${comp.name}</span></div>
+    const heroForm = getCurrentHeroForm();
+    $('team-modal').classList.remove('hidden');
+    $('team-modal-body').innerHTML = `
+      <div class="inline-view-enter">
+        <div class="inline-back-bar">
+          <button class="ibb-btn" id="btn-dual-topback">‹ 返回 ${comp.name}</button>
+          <span class="ibb-tag">${isCrit ? '灵犀相通 · 大圆满' : '阴阳调和'}</span>
         </div>
-        <div class="ds-quote">${comp.dualLine || `「与来福共参大道，灵气圆融！」`}</div>
-        ${isCrit ? `<div class="ds-crit-tag">灵犀暴击 ×1.5${isHehuan ? ' · 合欢宗加成' : ''}</div>` : (isHehuan ? `<div class="ds-crit-tag">合欢宗双修加成 +35%</div>` : '')}
-        <div class="ds-rewards">
-          <span>修为 <b>+${fmt(expGain)}</b></span>
-          <span>灵石 <b>+${fmt(stoneGain)}</b></span>
-          ${lvUpBonus ? `<span class="c-gold">好感 <b>Lv.${info.lv} ↑</b></span>` : ''}
-          ${shardGain ? `<span class="c-blue">残页 <b>+${shardGain}</b></span>` : ''}
-          ${cpDiff > 0 ? `<span class="c-green">战力 <b>+${fmt(cpDiff)}</b></span>` : ''}
-        </div>
-        <div class="mds-actions" style="width:100%">
-          <button class="cm-btn cm-btn-ghost mds-btn" id="btn-dual-back"><span>返回详情</span></button>
-          <button class="cm-btn ${getDualCultLeft() > 0 ? 'cm-btn-gold' : 'cm-btn-ghost'} mds-btn" id="btn-dual-again" ${getDualCultLeft() <= 0 ? 'disabled' : ''}>
-            <span>再来一次 (${getDualCultLeft()}/${getDualCultLimit()})</span>
-          </button>
+        <div class="dual-stage" style="--cc-color:${comp.color}">
+          <div class="ds-pair">
+            <div class="ds-ava hero"><img src="${heroForm.img}" alt="来福" /><span>来福</span></div>
+            <div class="ds-taiji ${isCrit ? 'crit' : ''}">☯</div>
+            <div class="ds-ava comp"><img src="${comp.img}" alt="${comp.name}" /><span>${comp.name}</span></div>
+          </div>
+          <div class="ds-quote">${comp.dualLine || `「与来福共参大道，灵气圆融！」`}</div>
+          ${isCrit ? `<div class="ds-crit-tag">灵犀暴击 ×1.5${isHehuan ? ' · 合欢宗加成' : ''}</div>` : (isHehuan ? `<div class="ds-crit-tag">合欢宗加成 +35%</div>` : '')}
+          <div class="ds-rewards">
+            <span>修为 <b>+${fmt(expGain)}</b></span>
+            <span>灵石 <b>+${fmt(stoneGain)}</b></span>
+            ${lvUpBonus ? `<span class="c-gold">好感 <b>Lv.${info.lv} ↑</b></span>` : ''}
+            ${shardGain ? `<span class="c-blue">残页 <b>+${shardGain}</b></span>` : ''}
+            ${cpDiff > 0 ? `<span class="c-green">战力 <b>+${fmt(cpDiff)}</b></span>` : ''}
+          </div>
+          <div class="mds-actions" style="width:100%">
+            <button class="cr-btn" id="btn-dual-back">返回</button>
+            <button class="cr-btn ${getDualCultLeft() > 0 ? 'gold' : ''}" id="btn-dual-again" ${getDualCultLeft() <= 0 ? 'disabled' : ''}>
+              再来一次 (${getDualCultLeft()}/${getDualCultLimit()})
+            </button>
+          </div>
         </div>
       </div>
     `;
-    $('info-modal').classList.remove('hidden');
 
+    $('btn-dual-topback').onclick = () => openCompanionDetail(cid);
     $('btn-dual-back').onclick = () => openCompanionDetail(cid);
     $('btn-dual-again').onclick = () => doDualCultivation(cid);
-    if (!$('team-modal').classList.contains('hidden')) renderTeamModal();
+  }
+
+  function openCompanionChat(cid) {
+    const c = GAME_DATA.COMPANIONS.find(x => x.id === cid);
+    const info = state.companions[cid];
+    if (!c || !info || !c.chat) return;
+    if ((state.chattedCompanions || []).includes(cid)) {
+      showToast(`今日已与【${c.name}】传音闲谈过啦~`);
+      return;
+    }
+    $('team-modal').classList.remove('hidden');
+    $('team-modal-body').innerHTML = `
+      <div class="inline-view-enter">
+        <div class="inline-back-bar">
+          <button class="ibb-btn" id="btn-chat-back">‹ 返回 ${c.name}</button>
+          <span class="ibb-tag">传音闲谈</span>
+        </div>
+        <div class="comp-detail-sheet" style="--cc-color:${c.color}">
+          <div class="cd-hero-wrap" style="width:160px;height:160px">
+            <img src="${c.img}" alt="${c.name}" />
+            <div class="cd-hero-cap"><b>${c.name}</b><span>Lv.${info.lv}</span></div>
+          </div>
+          <div class="ds-quote">${c.chat.prompt}</div>
+          <div class="ev-choices" style="width:100%">
+            ${c.chat.options.map((op, i) => `
+              <button class="cr-btn full" style="text-align:left;border-radius:14px;padding:11px 14px;line-height:1.4" data-chat-idx="${i}">
+                ${op.text}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+    $('btn-chat-back').onclick = () => openCompanionDetail(cid);
+    $('team-modal-body').querySelectorAll('[data-chat-idx]').forEach(btn => {
+      btn.onclick = () => {
+        const op = c.chat.options[Number(btn.dataset.chatIdx)];
+        if (!state.chattedCompanions) state.chattedCompanions = [];
+        state.chattedCompanions.push(cid);
+        const p = GAME_DATA.powerCurve(state.level);
+        const stonesG = Math.round((op.best ? 130 : 65) * p);
+        const peachesG = op.best ? 14 : 6;
+        state.stones += stonesG;
+        state.peaches += peachesG;
+        addSectContrib(op.best ? 25 : 10);
+        let lvNote = '';
+        if (op.best && info.lv < 10 && Math.random() < 0.65) {
+          info.lv += 1;
+          lvNote = ` · 好感直升 Lv.${info.lv}`;
+        }
+        SFX.victory();
+        saveState();
+        renderAll();
+        $('team-modal-body').innerHTML = `
+          <div class="inline-view-enter">
+            <div class="inline-back-bar">
+              <button class="ibb-btn" id="btn-chat-topdone">‹ 返回 ${c.name}</button>
+              <span class="ibb-tag">${op.best ? '心意相投' : '闲谈小叙'}</span>
+            </div>
+            <div class="comp-detail-sheet" style="--cc-color:${c.color}">
+              <div class="cd-hero-wrap" style="width:160px;height:160px">
+                <img src="${c.img}" alt="${c.name}" />
+                <div class="cd-hero-cap"><b>${c.name}</b><span>Lv.${info.lv}</span></div>
+              </div>
+              <div class="ds-quote">${op.reply}</div>
+              <div class="cd-stat-line">仙桃 +${peachesG} · 灵石 +${fmt(stonesG)}${lvNote}</div>
+              <button class="cr-btn gold full" id="btn-chat-done">返回</button>
+            </div>
+          </div>
+        `;
+        $('btn-chat-topdone').onclick = () => openCompanionDetail(cid);
+        $('btn-chat-done').onclick = () => openCompanionDetail(cid);
+      };
+    });
   }
 
   function openCompanionDetail(cid) {
-    const c = GAME_DATA.COMPANIONS.find(x => x.id === cid);
-    if (!c) return;
-    const info = state.companions[cid];
-    const isAct = state.activeCompanions.includes(cid);
-    const lv = info ? info.lv : 1;
-    const eff = getCompanionEffectiveBonus(c, lv);
-    const upCost = getCompUpgradeCost(lv);
-    const synSect = c.sectSynergy ? GAME_DATA.SECTS.find(s => s.id === c.sectSynergy) : null;
-    const reqManual = GAME_DATA.MANUALS.find(m => m.id === c.pledgeManualId);
-    const pledged = !!(info && info.pledged);
-    const dualLeft = getDualCultLeft();
-    const dualMax = getDualCultLimit();
-    const canUp = info && lv < 10 && state.peaches >= upCost.peaches && state.stones >= upCost.stones;
-
-    let dualBtnCls = 'cm-btn-ghost';
-    let dualBtnTitle = '';
-    let dualBtnSub = '';
-    let dualBtnDisabled = false;
-    if (pledged) {
-      dualBtnCls = dualLeft > 0 ? 'cm-btn-pink' : 'cm-btn-ghost';
-      dualBtnTitle = `☯ 邀请双修 (${dualLeft}/${dualMax})`;
-      dualBtnSub = '已结契（属性+15%）· 获海量修为灵石';
-      dualBtnDisabled = dualLeft <= 0;
-    } else if (lv >= DUAL_CULT_MIN_LV) {
-      dualBtnCls = 'cm-btn-pink';
-      dualBtnTitle = `献上《${reqManual ? reqManual.name : '绝世功法'}》结契双修`;
-      dualBtnSub = `需已习得该功法 + ${PLEDGE_SHARDS_COST}残页 + ${PLEDGE_STONES_COST}灵石`;
-    } else {
-      dualBtnTitle = `☯ 邀请双修（需好感 Lv.${DUAL_CULT_MIN_LV} + 赠功法）`;
-      dualBtnSub = `心仪功法：《${reqManual ? reqManual.name : '绝世功法'}》`;
-    }
-
-    $('info-modal-title').textContent = `${c.name} · ${c.title}`;
-    $('info-modal-body').innerHTML = `
-      <div class="comp-detail-sheet" style="--cc-color:${c.color}">
-        <div class="cds-portrait"><img src="${c.img}" alt="${c.name}" /></div>
-        <div class="cds-story">“${c.desc}”</div>
-        <div class="mds-box">
-          <div class="mds-row"><span>好感等级</span><b class="c-gold">${info ? `Lv.${lv} / 10${pledged ? ' · 已结契' : ''}` : '未结识'}</b></div>
-          <div class="mds-row"><span>同行加成</span><b class="c-green">${formatBonusSummary(eff)}</b></div>
-          ${synSect ? `<div class="mds-row"><span>宗门共鸣</span><b style="color:${synSect.color}">${synSect.name}</b></div>` : ''}
-          ${reqManual ? `<div class="mds-row"><span>结契信物</span><b style="color:${reqManual.color}">《${reqManual.name}》孤本</b></div>` : ''}
-          <div class="mds-desc"><b>助阵神通 · ${c.assistName}</b>：${c.assistDesc}</div>
-        </div>
-        ${info ? `
-          <button class="cm-btn ${dualBtnCls} cds-dual-btn" id="btn-cd-dual" ${dualBtnDisabled ? 'disabled' : ''}>
-            <span>${dualBtnTitle}</span>
-            <small>${dualBtnSub}</small>
-          </button>
-          <div class="mds-actions">
-            <button class="cm-btn ${isAct ? 'cm-btn-ghost' : 'cm-btn-jade'} mds-btn" id="btn-cd-toggle">
-              <span>${isAct ? '暂离洞府' : '携手同行'}</span>
-            </button>
-            <button class="cm-btn ${canUp ? 'cm-btn-gold' : 'cm-btn-ghost'} mds-btn" id="btn-cd-up" ${lv >= 10 ? 'disabled' : ''}>
-              <span>${lv >= 10 ? '好感圆满' : '赠礼升好感'}</span>
-              ${lv < 10 ? `<small>${upCost.peaches}仙桃 + ${fmt(upCost.stones)}灵石</small>` : ''}
-            </button>
-          </div>
-        ` : `
-          <div class="mi-locked-bar">砍树与历练闯关时触发仙缘奇遇即可结识</div>
-        `}
-      </div>
-    `;
-    $('info-modal').classList.remove('hidden');
-
-    if ($('btn-cd-dual')) {
-      $('btn-cd-dual').onclick = () => doDualCultivation(cid);
-    }
-    if ($('btn-cd-toggle')) {
-      $('btn-cd-toggle').onclick = () => {
-        toggleActiveCompanion(cid);
-        openCompanionDetail(cid);
-      };
-    }
-    if ($('btn-cd-up')) {
-      $('btn-cd-up').onclick = () => {
-        upgradeCompanion(cid);
-        openCompanionDetail(cid);
-      };
-    }
+    selectedCompId = cid;
+    teamTab = 'companions';
+    renderTeamModal();
+    $('team-modal').classList.remove('hidden');
   }
 
   function renderCompanionModal() {
@@ -2287,26 +3302,96 @@
   }
 
   function renderTeamModal() {
+    const dualPill = $('comp-dual-pill');
+    if (dualPill) dualPill.textContent = `双修 ${getDualCultLeft()}/${getDualCultLimit()}`;
+
+    // 同窗内联道侣大立绘详情（消灭双层弹窗套娃，严格 60-30-10 单主按钮）
+    if (selectedCompId) {
+      const c = GAME_DATA.COMPANIONS.find(x => x.id === selectedCompId);
+      if (c) {
+        const info = state.companions[selectedCompId];
+        const isAct = state.activeCompanions.includes(selectedCompId);
+        const lv = info ? info.lv : 1;
+        const eff = getCompanionEffectiveBonus(c, lv);
+        const upCost = getCompUpgradeCost(lv);
+        const reqManual = GAME_DATA.MANUALS.find(m => m.id === c.pledgeManualId);
+        const pledged = !!(info && info.pledged);
+        const dualLeft = getDualCultLeft();
+        const dualMax = getDualCultLimit();
+        const canUp = info && lv < 10 && state.peaches >= upCost.peaches && state.stones >= upCost.stones;
+        const canChat = info && c.chat && !(state.chattedCompanions || []).includes(selectedCompId);
+        const dualBtnDisabled = pledged && dualLeft <= 0;
+
+        // 唯一视觉焦点主按钮：能双修/结契优先高亮双修；否则能升级高亮赠礼；否则未同行高亮同行
+        const dualIsPrimary = info && ((pledged && dualLeft > 0) || (!pledged && lv >= DUAL_CULT_MIN_LV));
+        const upIsPrimary = !dualIsPrimary && canUp;
+        const actIsPrimary = !dualIsPrimary && !upIsPrimary && info && !isAct;
+
+        $('team-modal-body').innerHTML = `
+          <div class="inline-view-enter">
+            <div class="inline-back-bar">
+              <button class="ibb-btn" id="btn-cd-back">‹ 返回队伍</button>
+              <span class="ibb-tag">${c.title}</span>
+            </div>
+            <div class="comp-detail-sheet" style="--cc-color:${c.color}">
+              <div class="cd-hero-wrap">
+                <img src="${c.img}" alt="${c.name}" />
+                <div class="cd-hero-cap">
+                  <b>${c.name}</b>
+                  <span>${info ? `Lv.${lv}${pledged ? ' · 已结契' : ''}` : '未结识'}</span>
+                </div>
+              </div>
+              <div class="cd-meta-clean">
+                <div class="cd-stat-line">${formatBonusSummary(eff)}</div>
+                <div class="cd-sub-line">${pledged ? '同心合体技' : '助阵'} · ${c.assistName}${(!pledged && reqManual) ? ` · 结契需《${reqManual.name}》` : ''}</div>
+              </div>
+              ${info ? `
+                <div class="cd-pill-links">
+                  <button class="cd-pill-btn ${dualIsPrimary ? 'pink' : ''}" id="btn-cd-dual" ${dualBtnDisabled ? 'disabled' : ''}>
+                    ${pledged ? `☯ 双修 ${dualLeft}/${dualMax}` : (lv >= DUAL_CULT_MIN_LV ? '献功法结契' : '☯ 邀请双修')}
+                  </button>
+                  <button class="cd-pill-btn" id="btn-cd-chat" ${canChat ? '' : 'disabled'}>
+                    ${canChat ? '传音闲谈' : '今日已谈'}
+                  </button>
+                </div>
+                <div class="mds-actions" style="width:100%">
+                  <button class="cr-btn ${actIsPrimary ? 'gold' : ''}" id="btn-cd-toggle">${isAct ? '暂离' : '携手同行'}</button>
+                  <button class="cr-btn ${upIsPrimary ? 'gold' : ''}" id="btn-cd-up" ${lv >= 10 ? 'disabled' : ''}>
+                    ${lv >= 10 ? '好感圆满' : `赠礼 · ${upCost.peaches}桃 ${fmt(upCost.stones)}石`}
+                  </button>
+                </div>
+              ` : `
+                <div class="cd-sub-line">砍树与历练闯关时触发仙缘奇遇即可结识</div>
+              `}
+            </div>
+          </div>
+        `;
+        $('btn-cd-back').onclick = () => { selectedCompId = null; renderTeamModal(); };
+        if ($('btn-cd-dual')) $('btn-cd-dual').onclick = () => doDualCultivation(selectedCompId);
+        if ($('btn-cd-chat')) $('btn-cd-chat').onclick = () => openCompanionChat(selectedCompId);
+        if ($('btn-cd-toggle')) $('btn-cd-toggle').onclick = () => { toggleActiveCompanion(selectedCompId); renderTeamModal(); };
+        if ($('btn-cd-up')) $('btn-cd-up').onclick = () => { upgradeCompanion(selectedCompId); renderTeamModal(); };
+        return;
+      }
+      selectedCompId = null;
+    }
+
     const activeBonds = getActiveBonds();
     const activeBondIds = new Set(activeBonds.map(b => b.id));
     const ownedBeastsN = Object.keys(state.beasts || {}).length;
     const ownedCompsN = Object.keys(state.companions || {}).length;
     const curSect = state.sectId ? GAME_DATA.SECTS.find(s => s.id === state.sectId) : null;
 
-    const dualPill = $('comp-dual-pill');
-    if (dualPill) dualPill.textContent = `双修 ${getDualCultLeft()}/${getDualCultLimit()}`;
-
-    // 顶部统一出战阵型区：左侧 2 护法灵兽槽 + 右侧 2 同行道侣槽（职责清晰、一眼全局）
     const beastSlotsHtml = [0, 1].map((idx) => {
       const bid = state.deployedBeasts[idx];
       if (!bid) {
-        return `<div class="tf-slot empty" data-team-tab="beasts"><span>+</span><small>灵兽位</small></div>`;
+        return `<div class="ts-slot empty" data-team-tab="beasts"><span>+</span>灵兽</div>`;
       }
       const b = GAME_DATA.SPIRIT_BEASTS.find(x => x.id === bid);
       const info = state.beasts[bid];
       const t = GAME_DATA.GACHA_TIERS[b.tier];
       return `
-        <div class="tf-slot filled" style="--tf-color:${t.border}" data-toggle-beast="${bid}">
+        <div class="ts-slot filled" style="--tf-color:${t.border}" data-toggle-beast="${bid}">
           <span class="mslot-x" title="下阵">×</span>
           <img src="${b.img}" alt="${b.name}" />
           <span class="tf-badge" style="color:${t.color}">${info.stars}★</span>
@@ -2318,12 +3403,12 @@
     const compSlotsHtml = [0, 1].map((idx) => {
       const cid = state.activeCompanions[idx];
       if (!cid) {
-        return `<div class="tf-slot empty" data-team-tab="companions"><span>+</span><small>${isUnlocked('companion') ? '道侣位' : 'Lv.6开'}</small></div>`;
+        return `<div class="ts-slot empty" data-team-tab="companions"><span>+</span>${isUnlocked('companion') ? '道侣' : 'Lv.6'}</div>`;
       }
       const c = GAME_DATA.COMPANIONS.find(x => x.id === cid);
       const info = state.companions[cid];
       return `
-        <div class="tf-slot filled" style="--tf-color:${c.color}" data-pick-comp="${cid}">
+        <div class="ts-slot filled" style="--tf-color:${c.color}" data-pick-comp="${cid}">
           <span class="mslot-x" data-unequip-comp="${cid}" title="暂离">×</span>
           <img src="${c.img}" alt="${c.name}" />
           <span class="tf-badge" style="color:${c.color}">Lv.${info.lv}</span>
@@ -2332,7 +3417,6 @@
       `;
     }).join('');
 
-    // 下半区页签内容（严格单一焦点，不混杂）
     let tabBodyHtml = '';
     if (teamTab === 'beasts') {
       const ownedBeasts = GAME_DATA.SPIRIT_BEASTS.filter(b => !!state.beasts[b.id]).sort((a, b) => b.tier - a.tier);
@@ -2340,7 +3424,7 @@
         tabBodyHtml = `
           <div class="team-empty-box">
             <p>尚未拥有护法灵兽</p>
-            <button class="cm-btn cm-btn-gold" id="btn-team-go-gacha" style="padding:8px 18px"><span>前往「召唤」十连抽灵兽</span></button>
+            <button class="cr-btn gold" id="btn-team-go-gacha">前往召唤</button>
           </div>
         `;
       } else {
@@ -2365,12 +3449,11 @@
               `;
             }).join('')}
           </div>
-          <div class="comp-footer-hint">点击灵兽卡片即可快速上阵 / 下阵 · 最多同时出战 2 只</div>
         `;
       }
     } else if (teamTab === 'companions') {
       if (!isUnlocked('companion')) {
-        tabBodyHtml = `<div class="team-empty-box"><p>角色达到 Lv.6 开放道侣奇遇与羁绊双修！</p></div>`;
+        tabBodyHtml = `<div class="team-empty-box"><p>角色达到 Lv.6 开放道侣系统</p></div>`;
       } else {
         const cardsHtml = GAME_DATA.COMPANIONS.map((c) => {
           const info = state.companions[c.id];
@@ -2380,24 +3463,21 @@
               <img class="cpc-art" src="${c.img}" alt="${c.name}" />
               <div class="cpc-top">
                 <span class="cpc-lv">${info ? `Lv.${info.lv}` : '未结识'}</span>
-                ${isAct ? '<span class="cpc-on">同行中</span>' : ''}
+                ${isAct ? '<span class="cpc-on">同行</span>' : ''}
               </div>
               <div class="cpc-overlay">
                 <b style="color:${c.color}">${c.name}</b>
-                <small>${c.title} · ${c.assistName}</small>
+                <small>${c.title}</small>
               </div>
             </div>
           `;
         }).join('');
-        tabBodyHtml = `
-          <div class="comp-portrait-grid">${cardsHtml}</div>
-          ${ownedCompsN < GAME_DATA.COMPANIONS.length ? '<div class="comp-footer-hint">砍树与历练闯关时有概率触发仙缘奇遇结识新道侣 · 点击立绘管理同行/双修</div>' : ''}
-        `;
+        tabBodyHtml = `<div class="comp-portrait-grid">${cardsHtml}</div>`;
       }
     } else {
       const sortedBonds = [...GAME_DATA.BONDS].sort((a, b) => (activeBondIds.has(b.id) ? 1 : 0) - (activeBondIds.has(a.id) ? 1 : 0));
       tabBodyHtml = `
-        <div class="bond-list">
+        <div class="clean-row-list">
           ${sortedBonds.map((b) => {
             const on = activeBondIds.has(b.id);
             const avas = b.reqCompanions.map((cid) => {
@@ -2405,17 +3485,13 @@
               return c ? `<img class="bp-mini-ava" src="${c.img}" alt="${c.name}" />` : '';
             }).join('');
             return `
-              <div class="bond-pill ${on ? 'on' : ''}">
-                <div class="bp-row">
-                  <div class="bp-avas">${avas}</div>
-                  <div class="bp-body">
-                    <div class="bp-head">
-                      <b>${b.name}</b>
-                      <span class="bp-tag">${on ? '✓ 已激活' : (b.kind === 'sect' ? '宗门羁绊' : '双侣羁绊')}</span>
-                    </div>
-                    <div class="bp-desc">${b.desc}</div>
-                  </div>
+              <div class="clean-bond-row ${on ? 'on' : ''}">
+                <div class="bp-avas">${avas}</div>
+                <div class="cr-info">
+                  <div class="cr-title">${b.name}</div>
+                  <div class="cr-sub">${b.desc}</div>
                 </div>
+                <span class="cbr-tag">${on ? '已激活' : (b.kind === 'sect' ? '宗门' : '双侣')}</span>
               </div>
             `;
           }).join('')}
@@ -2424,28 +3500,16 @@
     }
 
     $('team-modal-body').innerHTML = `
-      <section class="team-formation-card">
-        <div class="tf-meta-row">
-          <span>宗门：<b style="color:${curSect ? curSect.color : '#94a3b8'}">${curSect ? curSect.name : '未拜师'}</b></span>
-          <span>已激活羁绊：<b class="c-gold">${activeBonds.length}</b></span>
-        </div>
-        <div class="tf-groups">
-          <div class="tf-group">
-            <div class="tf-group-lbl">护法灵兽 (${state.deployedBeasts.length}/2)</div>
-            <div class="tf-pair">${beastSlotsHtml}</div>
-          </div>
-          <div class="tf-divider"></div>
-          <div class="tf-group">
-            <div class="tf-group-lbl">同行道侣 (${state.activeCompanions.length}/2)</div>
-            <div class="tf-pair">${compSlotsHtml}</div>
-          </div>
-        </div>
-      </section>
+      <div class="team-top-meta">
+        <span>${curSect ? `<b style="color:${curSect.color}">${curSect.name}</b>` : '未拜师'} · 出战阵型</span>
+        <span>羁绊 <b>${activeBonds.length}</b></span>
+      </div>
+      <div class="team-strip">${beastSlotsHtml}${compSlotsHtml}</div>
 
-      <div class="team-subtabs">
-        <button class="ts-tab ${teamTab === 'beasts' ? 'active' : ''}" data-team-tab="beasts">灵兽 (${ownedBeastsN}/${GAME_DATA.SPIRIT_BEASTS.length})</button>
-        <button class="ts-tab ${teamTab === 'companions' ? 'active' : ''}" data-team-tab="companions">道侣 (${ownedCompsN}/${GAME_DATA.COMPANIONS.length})</button>
-        <button class="ts-tab ${teamTab === 'bonds' ? 'active' : ''}" data-team-tab="bonds">羁绊 (${activeBonds.length}/${GAME_DATA.BONDS.length})</button>
+      <div class="clean-tabs">
+        <button class="clean-tab ${teamTab === 'beasts' ? 'active' : ''}" data-team-tab="beasts">灵兽 ${ownedBeastsN}/${GAME_DATA.SPIRIT_BEASTS.length}</button>
+        <button class="clean-tab ${teamTab === 'companions' ? 'active' : ''}" data-team-tab="companions">道侣 ${ownedCompsN}/${GAME_DATA.COMPANIONS.length}</button>
+        <button class="clean-tab ${teamTab === 'bonds' ? 'active' : ''}" data-team-tab="bonds">羁绊 ${activeBonds.length}</button>
       </div>
 
       <div class="team-tab-content">${tabBodyHtml}</div>
@@ -2504,6 +3568,7 @@
       return;
     }
     manualTab = tab;
+    selectedManualId = null;
     renderManualModal();
     $('manual-modal').classList.remove('hidden');
   }
@@ -2579,86 +3644,91 @@
   }
 
   function openManualDetail(mid) {
-    const m = GAME_DATA.MANUALS.find(x => x.id === mid);
-    if (!m) return;
-    const tierNames = ['玄阶', '地阶', '天阶'];
-    const info = state.manuals[mid];
-    const isEq = state.equippedManuals.includes(mid);
-    const lv = info ? info.lv : 1;
-    const cost = info ? getManualUpgradeCost(lv) : null;
-    const canUp = info && lv < 10 && state.stones >= cost.stones && state.manualShards >= cost.shards;
-
-    $('info-modal-title').textContent = `${m.name} · ${tierNames[m.tier]}`;
-    $('info-modal-body').innerHTML = `
-      <div class="man-detail-sheet" style="--mc-color:${m.color}">
-        <div class="mds-head">
-          <div class="mds-emblem">${m.iconSvg || GAME_DATA.ICONS.manual}</div>
-          <div class="mds-title-col">
-            <div class="mds-name" style="color:${m.color}">${m.name}</div>
-            <div class="mds-tags">
-              <span class="mc-type ${m.type}">${m.type === 'active' ? '主动神通' : '被动心法'}</span>
-              <span class="mds-lv">${info ? `Lv.${lv} / 10` : '未习得'}</span>
-            </div>
-          </div>
-        </div>
-        <div class="mds-box">
-          <div class="mds-row"><span>战斗特效</span><b class="c-gold">${m.vfxLabel}</b></div>
-          <div class="mds-row"><span>装配加成</span><b class="c-green">${formatBonusSummary(m.passive(lv))}</b></div>
-          <div class="mds-desc">${m.desc(lv)}</div>
-        </div>
-        ${info ? `
-          <div class="mds-actions">
-            <button class="cm-btn ${isEq ? 'cm-btn-ghost' : 'cm-btn-jade'} mds-btn" id="btn-md-toggle">
-              <span>${isEq ? '卸下技能' : '装配出战'}</span>
-            </button>
-            <button class="cm-btn ${canUp ? 'cm-btn-gold' : 'cm-btn-ghost'} mds-btn" id="btn-md-upgrade" ${lv >= 10 ? 'disabled' : ''}>
-              <span>${lv >= 10 ? '已达满级' : '研习升级'}</span>
-              ${lv < 10 ? `<small>${fmt(cost.stones)}灵石${cost.shards ? ` + ${cost.shards}残页` : ''}</small>` : ''}
-            </button>
-          </div>
-        ` : `
-          <button class="cm-btn cm-btn-gold mds-btn" id="btn-md-go-draw" style="width:100%">
-            <span>前往「藏经参悟」获取</span>
-          </button>
-        `}
-      </div>
-    `;
-    $('info-modal').classList.remove('hidden');
-
-    if ($('btn-md-toggle')) {
-      $('btn-md-toggle').onclick = () => {
-        toggleEquipManual(mid);
-        openManualDetail(mid);
-      };
-    }
-    if ($('btn-md-upgrade')) {
-      $('btn-md-upgrade').onclick = () => {
-        upgradeManual(mid);
-        openManualDetail(mid);
-      };
-    }
-    if ($('btn-md-go-draw')) {
-      $('btn-md-go-draw').onclick = () => {
-        $('info-modal').classList.add('hidden');
-        manualTab = 'draw';
-        renderManualModal();
-      };
-    }
+    selectedManualId = mid;
+    manualTab = 'equip';
+    renderManualModal();
+    $('manual-modal').classList.remove('hidden');
   }
 
   function renderManualModal() {
-    const tierNames = ['玄阶', '地阶', '天阶'];
     const IC = GAME_DATA.ICONS;
+    const tierNames = ['玄阶', '地阶', '天阶'];
     const ownedN = Object.keys(state.manuals).length;
 
     const shardPill = $('manual-shards-pill');
     if (shardPill) shardPill.textContent = `残页 ${state.manualShards}`;
     if ($('tab-manual-equip')) {
       $('tab-manual-equip').classList.toggle('active', manualTab === 'equip');
-      $('tab-manual-equip').textContent = `我的功法 (${ownedN}/${GAME_DATA.MANUALS.length})`;
+      $('tab-manual-equip').textContent = `我的功法 ${ownedN}/${GAME_DATA.MANUALS.length}`;
     }
     if ($('tab-manual-draw')) {
       $('tab-manual-draw').classList.toggle('active', manualTab === 'draw');
+    }
+
+    // 同窗内联单本功法详情（消灭叠窗 + 严格单主按钮）
+    if (manualTab === 'equip' && selectedManualId) {
+      const m = GAME_DATA.MANUALS.find(x => x.id === selectedManualId);
+      if (m) {
+        const info = state.manuals[selectedManualId];
+        const isEq = state.equippedManuals.includes(selectedManualId);
+        const lv = info ? info.lv : 1;
+        const cost = info ? getManualUpgradeCost(lv) : null;
+        const canUp = info && lv < 10 && state.stones >= cost.stones && state.manualShards >= cost.shards;
+
+        let mileHtml = '';
+        if (lv < 4 && m.lv4Desc) {
+          mileHtml = `<div class="cdi-mile">下阶质变 · ${m.lv4Desc}</div>`;
+        } else if (lv < 7 && m.lv7Desc) {
+          mileHtml = `<div class="cdi-mile">下阶质变 · ${m.lv7Desc}</div>`;
+        } else if (info && lv >= 7) {
+          mileHtml = `<div class="cdi-mile done">已达大成 · 全境界质变生效</div>`;
+        }
+
+        const equipIsPrimary = info && !isEq;
+        const upIsPrimary = info && isEq && canUp;
+
+        $('manual-modal-body').innerHTML = `
+          <div class="inline-view-enter">
+            <div class="inline-back-bar">
+              <button class="ibb-btn" id="btn-md-back">‹ 返回功法</button>
+              <span class="ibb-tag">${tierNames[m.tier]} · ${m.type === 'active' ? '主动' : '被动'}</span>
+            </div>
+            <div class="man-detail-sheet" style="--mc-color:${m.color}">
+              <div class="mds-head">
+                <div class="mds-emblem">${m.iconSvg || IC.manual}</div>
+                <div class="mds-title-col">
+                  <div class="mds-name" style="color:${m.color}">${m.name}</div>
+                  <div class="mds-tags">
+                    <span class="mds-lv">${info ? `Lv.${lv} / 10` : '未习得'}</span>
+                    <span class="mc-type ${m.type}">${m.vfxLabel}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="clean-detail-info">
+                <div class="cdi-desc">${m.desc(lv)}</div>
+                <div class="cdi-bonus">加成 · ${formatBonusSummary(m.passive(lv))}</div>
+                ${mileHtml}
+              </div>
+              ${info ? `
+                <div class="mds-actions">
+                  <button class="cr-btn ${equipIsPrimary ? 'gold' : ''}" id="btn-md-toggle">${isEq ? '卸下' : '装配'}</button>
+                  <button class="cr-btn ${upIsPrimary ? 'gold' : ''}" id="btn-md-upgrade" ${lv >= 10 ? 'disabled' : ''}>
+                    ${lv >= 10 ? '已圆满' : `升级 · ${fmt(cost.stones)}石${cost.shards ? ` ${cost.shards}页` : ''}`}
+                  </button>
+                </div>
+              ` : `
+                <button class="cr-btn gold full" id="btn-md-go-draw">前往藏经参悟</button>
+              `}
+            </div>
+          </div>
+        `;
+        $('btn-md-back').onclick = () => { selectedManualId = null; renderManualModal(); };
+        if ($('btn-md-toggle')) $('btn-md-toggle').onclick = () => { toggleEquipManual(selectedManualId); renderManualModal(); };
+        if ($('btn-md-upgrade')) $('btn-md-upgrade').onclick = () => { upgradeManual(selectedManualId); renderManualModal(); };
+        if ($('btn-md-go-draw')) $('btn-md-go-draw').onclick = () => { selectedManualId = null; manualTab = 'draw'; renderManualModal(); };
+        return;
+      }
+      selectedManualId = null;
     }
 
     if (manualTab === 'draw') {
@@ -2671,41 +3741,36 @@
             <div class="mdraw-res new" style="--mc-color:${m.color}">
               <div class="mdr-ic">${m.iconSvg}</div>
               <div>
-                <b style="color:${m.color}">顿悟新秘籍 · ${m.name}</b>
-                <small>特效：${m.vfxLabel}${lastManualDrawResult.cpGain > 0 ? ` · 战力 +${fmt(lastManualDrawResult.cpGain)}` : ''}</small>
+                <b style="color:${m.color}">领悟 · ${m.name}</b>
+                <small>${m.vfxLabel}${lastManualDrawResult.cpGain > 0 ? ` · 战力 +${fmt(lastManualDrawResult.cpGain)}` : ''}</small>
               </div>
             </div>
           `;
         } else {
-          resHtml = `<div class="mdraw-res">参悟古卷残章，获得 <b class="c-gold">秘籍残页 +${lastManualDrawResult.shards}</b></div>`;
+          resHtml = `<div class="mdraw-res">获得 <b class="c-gold">残页 +${lastManualDrawResult.shards}</b></div>`;
         }
       }
 
       $('manual-modal-body').innerHTML = `
         <div class="mdraw-stage">
           <div class="mdraw-emblem">${IC.manual}</div>
-          <div class="mdraw-title">藏经阁 · 静心参悟</div>
-          <div class="mdraw-sub">已收录 <b>${ownedN}/${GAME_DATA.MANUALS.length}</b> 本秘籍 · 当前灵石 <b>${fmt(state.stones)}</b></div>
+          <div class="mdraw-title">藏经参悟</div>
+          <div class="mdraw-sub">已习得 <b>${ownedN}/${GAME_DATA.MANUALS.length}</b> · 灵石 <b>${fmt(state.stones)}</b></div>
           ${resHtml}
-          <button class="cm-btn ${canDraw ? 'cm-btn-gold' : 'cm-btn-ghost'} mdraw-btn" id="btn-manual-draw">
-            <span>参悟秘籍</span>
-            <small>消耗 160 灵石 · 优先领悟未习得功法</small>
-          </button>
-          <div class="mdraw-hint">历练闯关与秘境副本也会概率掉落秘籍及残页</div>
+          <button class="cr-btn ${canDraw ? 'gold' : ''} full" id="btn-manual-draw">参悟一次 · 160 灵石</button>
         </div>
       `;
       $('btn-manual-draw').onclick = meditateManual;
       return;
     }
 
-    // 页签 1：极简【我的功法】—— 顶部 3 装配槽 + 下方 2 列古籍（点击任意一本弹出详情装配/升级）
     const eqSlots = [0, 1, 2].map((idx) => {
       const mid = state.equippedManuals[idx];
       if (!mid) {
         return `
           <div class="mslot empty">
             <div class="mslot-ring">+</div>
-            <span>空槽位</span>
+            <span>空槽</span>
           </div>
         `;
       }
@@ -2727,29 +3792,27 @@
       return bEq - aEq || b.tier - a.tier;
     });
 
-    const booksHtml = sorted.map((m) => {
+    const iconsHtml = sorted.map((m) => {
       const info = state.manuals[m.id];
       const isEq = state.equippedManuals.includes(m.id);
       return `
-        <div class="man-book ${info ? 'owned' : 'locked'} ${isEq ? 'equipped' : ''}" style="--mc-color:${m.color}" data-pick-man="${m.id}">
-          <span class="mb-spine"></span>
-          <div class="mb-icon">${m.iconSvg || IC.manual}</div>
-          <div class="mb-txt">
-            <div class="mb-name" style="color:${info ? m.color : '#94a3b8'}">${m.name}</div>
-            <div class="mb-sub">
-              <span>${m.type === 'active' ? '主动' : '被动'}</span>
-              <span class="mb-flag ${isEq ? 'eq' : ''}">${isEq ? '已装' : (info ? `Lv.${info.lv}` : tierNames[m.tier])}</span>
-            </div>
-          </div>
+        <div class="mig-cell ${info ? 'owned' : 'locked'} ${isEq ? 'equipped' : ''}" style="--mc-color:${m.color}" data-pick-man="${m.id}">
+          ${info ? `<span class="mig-dot">${isEq ? '装' : `L${info.lv}`}</span>` : ''}
+          <div class="mig-ic">${m.iconSvg || IC.manual}</div>
+          <div class="mig-name" style="color:${info ? '#f1f5f9' : '#64748b'}">${m.name}</div>
         </div>
       `;
     }).join('');
 
+    const activeCombos = getActiveManualCombos();
+    const comboHtml = activeCombos.length
+      ? `<div class="man-combo-tag">共鸣生效 · ${activeCombos.map(mc => mc.name).join(' / ')}</div>`
+      : '';
+
     $('manual-modal-body').innerHTML = `
-      <div class="qm-section-label">出战技能槽（最多装配 3 本）</div>
       <div class="mslot-bar">${eqSlots}</div>
-      <div class="qm-section-label">功法典籍（点击查看特效、装配或升级）</div>
-      <div class="man-book-grid">${booksHtml}</div>
+      ${comboHtml}
+      <div class="man-icon-grid">${iconsHtml}</div>
     `;
 
     $('manual-modal-body').querySelectorAll('[data-pick-man]').forEach(el => {
@@ -2776,27 +3839,24 @@
   }
 
   function renderDungeonModal() {
+    let highlighted = false;
     $('dungeon-modal-body').innerHTML = `
-      <div class="dungeon-list">
+      <div class="clean-row-list">
         ${GAME_DATA.DUNGEONS.map((dg) => {
           const prog = state.dungeons[dg.id];
           const nextLayer = dg.getLayer(prog.cleared + 1);
           const curLayer = prog.cleared > 0 ? dg.getLayer(prog.cleared) : null;
+          const isPrimary = !highlighted && prog.left > 0;
+          if (isPrimary) highlighted = true;
           return `
-            <div class="dungeon-card">
-              <div class="dc-head">
-                <div class="dc-title">${dg.icon} <b>${dg.name}</b> <small>已通关 ${prog.cleared} 层</small></div>
-                <span class="dc-left">今日剩余 <b>${prog.left}/${dg.dailyLimit}</b></span>
+            <div class="clean-row">
+              <div class="cr-info">
+                <div class="cr-title">${dg.name}<small>第 ${prog.cleared + 1} 层 · ${prog.left}/${dg.dailyLimit}</small></div>
+                <div class="cr-sub">妖力 ${fmt(nextLayer.cp)} · 仙桃+${nextLayer.reward.peaches} 灵石+${fmt(nextLayer.reward.stones)}</div>
               </div>
-              <div class="dc-desc">${dg.desc}</div>
-              <div class="dc-meta">下层挑战：<b>第 ${prog.cleared + 1} 层</b>（妖力 ${fmt(nextLayer.cp)}） · 奖励 🍑${nextLayer.reward.peaches} 💎${fmt(nextLayer.reward.stones)}</div>
-              <div class="dc-actions">
-                <button class="btn-secondary" data-sweep="${dg.id}" ${(!curLayer || prog.left <= 0) ? 'disabled' : ''}>
-                  一键扫荡${curLayer ? ` (第${prog.cleared}层)` : ''}
-                </button>
-                <button class="btn-primary" data-fight-dg="${dg.id}" ${prog.left <= 0 ? 'disabled' : ''}>
-                  ⚔️ 挑战第 ${prog.cleared + 1} 层
-                </button>
+              <div class="cr-acts">
+                <button class="cr-btn" data-sweep="${dg.id}" ${(!curLayer || prog.left <= 0) ? 'disabled' : ''}>扫荡</button>
+                <button class="cr-btn ${isPrimary ? 'gold' : ''}" data-fight-dg="${dg.id}" ${prog.left <= 0 ? 'disabled' : ''}>挑战</button>
               </div>
             </div>
           `;
@@ -2822,7 +3882,6 @@
 
   function renderArenaModal() {
     const r = state.arena.rank;
-    // 生成 3 个当前排名前方的对手
     const ranks = [];
     if (r <= 4) {
       for (let i = 1; i <= 3; i++) if (i !== r) ranks.push(i);
@@ -2834,23 +3893,26 @@
     const opps = [...new Set(ranks)].sort((a, b) => a - b).map(rk => GAME_DATA.getArenaOpponent(rk));
 
     $('arena-modal-body').innerHTML = `
-      <div class="arena-summary">
-        <div>当前排名：<b class="c-gold">第 ${r} 名</b></div>
-        <div>历史最高：<b class="c-green">第 ${state.arena.bestRank} 名</b></div>
-        <div>今日次数：<b>${state.arena.left}/5</b></div>
+      <div class="kpi-hero-row">
+        <div class="kpi-main">
+          <small>当前排名</small>
+          <b>#${r}</b>
+        </div>
+        <div class="kpi-side">
+          <div><small>历史最高</small><b>#${state.arena.bestRank}</b></div>
+          <div><small>今日剩余</small><b>${state.arena.left}/5</b></div>
+        </div>
       </div>
-      <div class="arena-list">
-        ${opps.map((o) => {
-          const t = GAME_DATA.GACHA_TIERS[o.beast.tier];
+      <div class="clean-row-list">
+        ${opps.map((o, idx) => {
+          const isRec = idx === opps.length - 1 && state.arena.left > 0;
           return `
-            <div class="arena-opp">
-              <div class="ao-rank">#${o.rank}</div>
-              <div class="ao-info">
-                <div class="ao-name">${o.name} <small>${o.realm}</small></div>
-                <div class="ao-sub">战力 <b>${fmt(o.cp)}</b> · 灵兽 <span style="color:${t.color}">${o.beast.name}</span></div>
-                <div class="ao-rew">胜奖：🟢+${o.reward.jade} 🍑+${o.reward.peaches}</div>
+            <div class="clean-row">
+              <div class="cr-info">
+                <div class="cr-title">#${o.rank} ${o.name}<small>${o.realm}</small></div>
+                <div class="cr-sub">战力 ${fmt(o.cp)} · 玉璧+${o.reward.jade} 仙桃+${o.reward.peaches}</div>
               </div>
-              <button class="btn-warn ao-btn" data-arena-rank="${o.rank}" ${state.arena.left <= 0 ? 'disabled' : ''}>⚔️ 斗法</button>
+              <button class="cr-btn ${isRec ? 'gold' : ''}" data-arena-rank="${o.rank}" ${state.arena.left <= 0 ? 'disabled' : ''}>斗法</button>
             </div>
           `;
         }).join('')}
@@ -2914,18 +3976,17 @@
         </div>
         <div class="pity-box">
           <div class="pity-head">
-            <span>✨ 仙神兽大保底</span>
+            <span>保底进度</span>
             <span>再抽 <b class="c-gold">${remPity}</b> 次必出 <b>SSR / UR</b></span>
           </div>
           <div class="pity-bar"><div class="pity-fill" style="width:${pityPct}%"></div></div>
-          <div class="pity-note">十连必出 SR+ · 重复自动升星 · 实战触发灵兽全屏奥义大招</div>
         </div>
         <div class="gacha-pull-row">
-          <button class="btn-secondary pull-btn" id="btn-pull-1">
-            <span>召唤 1 次</span><small>🟢 ${GAME_DATA.GACHA_COST_1} 玉璧</small>
+          <button class="cr-btn" id="btn-pull-1" style="padding:10px 8px">
+            单抽 · ${GAME_DATA.GACHA_COST_1}玉璧
           </button>
-          <button class="btn-warn pull-btn pull-10" id="btn-pull-10">
-            <span>十连召唤（9折）</span><small>🟢 ${GAME_DATA.GACHA_COST_10} 玉璧 · 必出SR+</small>
+          <button class="cr-btn gold" id="btn-pull-10" style="padding:10px 8px">
+            十连 · ${GAME_DATA.GACHA_COST_10}玉璧
           </button>
         </div>
       `;
@@ -3426,19 +4487,16 @@
 
   function renderQuestModal() {
     const q = GAME_DATA.QUESTS[state.questIdx];
-    const IC = GAME_DATA.ICONS;
-    let mainQuestHtml = `<div class="qm-done-all">全部主线引导已完成！</div>`;
+    let mainQuestHtml = `<div class="clean-row"><div class="cr-info"><div class="cr-title">全部主线引导已完成</div></div></div>`;
     if (q) {
       const { cur, done } = getQuestProgress(q);
       mainQuestHtml = `
-        <div class="qm-item ${done ? 'ready' : ''}">
-          <div class="qm-info">
-            <div class="qm-title">${q.title}</div>
-            <div class="qm-sub">进度 ${fmt(cur)} / ${fmt(q.target)} · 奖励 ${IC.peach}+${q.reward.peaches} ${IC.stone}+${q.reward.stones} ${IC.jade}+${q.reward.jade}</div>
+        <div class="clean-row">
+          <div class="cr-info">
+            <div class="cr-title">${q.title}</div>
+            <div class="cr-sub">${fmt(cur)}/${fmt(q.target)} · 仙桃+${q.reward.peaches} 灵石+${q.reward.stones} 玉璧+${q.reward.jade}</div>
           </div>
-          <button class="cm-btn ${done ? 'cm-btn-gold' : 'cm-btn-ghost'} qm-btn" id="btn-qm-claim-main" ${done ? '' : 'disabled'}>
-            <span>${done ? '领取' : '进行中'}</span>
-          </button>
+          <button class="cr-btn ${done ? 'gold' : ''}" id="btn-qm-claim-main" ${done ? '' : 'disabled'}>${done ? '领取' : '进行中'}</button>
         </div>
       `;
     }
@@ -3446,32 +4504,30 @@
     const achHtml = GAME_DATA.ACHIEVEMENTS.map((a) => {
       const claimed = state.claimedAchievements.includes(a.id);
       const { cur, done } = getAchievementProgress(a);
-      const progText = a.type === 'rank' ? `当前最佳 第${cur}名 / 目标前${a.target}名` : `进度 ${fmt(Math.min(cur, a.target))} / ${fmt(a.target)}`;
+      const progText = a.type === 'rank' ? `最佳第${cur}名 / 前${a.target}` : `${fmt(Math.min(cur, a.target))}/${fmt(a.target)}`;
       return `
-        <div class="qm-item ${(!claimed && done) ? 'ready' : ''} ${claimed ? 'claimed' : ''}">
-          <div class="qm-info">
-            <div class="qm-title">${a.title}</div>
-            <div class="qm-sub">${progText} · ${IC.peach}+${a.reward.peaches} ${IC.jade}+${a.reward.jade}</div>
+        <div class="clean-row" style="${claimed ? 'opacity:0.45' : ''}">
+          <div class="cr-info">
+            <div class="cr-title">${a.title}</div>
+            <div class="cr-sub">${progText} · 仙桃+${a.reward.peaches} 玉璧+${a.reward.jade}</div>
           </div>
-          <button class="cm-btn ${(!claimed && done) ? 'cm-btn-jade' : 'cm-btn-ghost'} qm-btn" data-claim-ach="${a.id}" ${(claimed || !done) ? 'disabled' : ''}>
-            <span>${claimed ? '已领' : (done ? '领取' : '未达成')}</span>
-          </button>
+          <button class="cr-btn ${(!claimed && done) ? 'gold' : ''}" data-claim-ach="${a.id}" ${(claimed || !done) ? 'disabled' : ''}>${claimed ? '已领' : (done ? '领取' : '未达成')}</button>
         </div>
       `;
     }).join('');
 
     const unlockRows = GAME_DATA.UNLOCKS.map((u) => {
       const ok = isUnlocked(u.key);
-      return `<span class="qm-unlock-chip ${ok ? 'ok' : ''}">Lv.${u.lv} ${u.name}${ok ? ' ✓' : ''}</span>`;
+      return `<span class="cup-chip ${ok ? 'ok' : ''}">Lv.${u.lv} ${u.name}</span>`;
     }).join('');
 
     $('quest-modal-body').innerHTML = `
-      <div class="qm-section-label">当前主线</div>
-      ${mainQuestHtml}
-      <div class="qm-section-label">修仙成就</div>
-      <div class="qm-list">${achHtml}</div>
-      <div class="qm-section-label">仙途玩法解锁</div>
-      <div class="qm-unlocks">${unlockRows}</div>
+      <div class="clean-sec-title">主线</div>
+      <div class="clean-row-list" style="margin-bottom:12px">${mainQuestHtml}</div>
+      <div class="clean-sec-title">成就</div>
+      <div class="clean-row-list" style="margin-bottom:14px">${achHtml}</div>
+      <div class="clean-sec-title">玩法解锁</div>
+      <div class="clean-unlock-pills">${unlockRows}</div>
     `;
 
     const mainBtn = $('btn-qm-claim-main');
@@ -3492,11 +4548,26 @@
     renderAutoButton();
     renderAfkBadge();
     renderNavButtons();
+    renderTribulationBanner();
+  }
+
+  function renderTribulationBanner() {
+    const btn = $('btn-tribulation');
+    if (!btn) return;
+    const nextStage = getPendingTribulationStage();
+    if (nextStage === null) {
+      btn.classList.add('hidden');
+      return;
+    }
+    const boss = GAME_DATA.getTribulationBoss(nextStage);
+    btn.classList.remove('hidden');
+    btn.style.setProperty('--tb-glow', boss.form.color);
+    btn.innerHTML = `<span class="trib-bolt">⚡</span><span>境界圆满 · 迎接<b>${boss.name}</b></span><small>渡劫化形 ›</small>`;
   }
 
   function renderHUD() {
     const cp = getPlayerCP();
-    const form = GAME_DATA.getHeroForm(state.level);
+    const form = getCurrentHeroForm();
     $('hud-level').textContent = state.level;
     $('hud-realm').textContent = GAME_DATA.getRealmName(state.level);
     $('hud-exp-fill').style.width = Math.min(100, (state.exp / GAME_DATA.expForLevel(state.level)) * 100) + '%';
@@ -3545,6 +4616,14 @@
     $('res-stones').textContent = fmt(state.stones);
     $('res-jade').textContent = fmt(state.jade);
     $('chop-cost-badge').textContent = fmt(state.peaches);
+    const fever = state.chopFever || 0;
+    const fFill = $('chop-fever-fill');
+    const fTxt = $('chop-fever-txt');
+    if (fFill) fFill.style.width = `${Math.min(100, (fever / 10) * 100)}%`;
+    if (fTxt) {
+      fTxt.textContent = fever >= 9 ? '⚡ 下一刀·鸿运必爆！' : `鸿运狂热 ${fever}/10`;
+      fTxt.classList.toggle('ready', fever >= 9);
+    }
   }
 
   function renderStageBeasts() {
@@ -3617,6 +4696,19 @@
     const cpDiff = oldItem ? (newItem.cp - oldItem.cp) : newItem.cp;
     const isStronger = cpDiff > 0 || !oldItem;
 
+    // 计算穿戴此装备后是否会激活/凑齐词条流派共鸣，让二选一有深度策略提示！
+    const beforeSet = getAffixSetState(state.equipped);
+    const previewEquip = Object.assign({}, state.equipped, { [newItem.slotId]: newItem });
+    const afterSet = getAffixSetState(previewEquip);
+    const setHints = [];
+    Object.values(GAME_DATA.AFFIX_SETS).forEach((s) => {
+      const b = beforeSet.counts[s.key], a = afterSet.counts[s.key];
+      if (b < 2 && a >= 2) setHints.push(`✨ 穿戴激活【${s.t2.name}】(${s.t2.desc})`);
+      else if (b < 4 && a >= 4) setHints.push(`🔥 穿戴激活【${s.t4.name}】(${s.t4.desc})`);
+      else if (b >= 2 && a < 2) setHints.push(`⚠ 替换将失去【${s.t2.name}】`);
+      else if (b >= 4 && a < 4) setHints.push(`⚠ 替换将失去【${s.t4.name}】`);
+    });
+
     $('compare-topbar').innerHTML = `
       <span class="cm-title">灵宝鉴赏 · <b style="color:${rar.color}">${rar.name}${newItem.slotName}</b></span>
       <span class="cm-diff-pill ${cpDiff >= 0 ? 'up' : 'down'}">
@@ -3625,6 +4717,7 @@
     `;
 
     $('compare-grid').innerHTML = `
+      ${setHints.length ? `<div class="cm-set-hint">${setHints.join(' · ')}</div>` : ''}
       ${renderGearCardHtml(oldItem, '当前穿戴', null, false)}
       ${renderGearCardHtml(newItem, fromBag ? '背包灵宝' : '新得灵宝', oldItem, true)}
     `;
@@ -3740,10 +4833,12 @@
       } else {
         secBtn.classList.remove('locked-btn');
         const curSect = state.sectId ? GAME_DATA.SECTS.find(s => s.id === state.sectId) : null;
-        const canUpUlt = curSect && state.ultLevel < 10 && state.stones >= getUltUpgradeCost(state.ultLevel);
-        secBtn.classList.toggle('has-ready', !curSect || canUpUlt);
+        const nextRank = curSect ? GAME_DATA.SECT_RANKS[(state.sectRank || 0) + 1] : null;
+        const canPromote = nextRank && (state.sectContrib || 0) >= nextRank.needContrib;
+        const canStipend = curSect && !state.sectStipendClaimed;
+        secBtn.classList.toggle('has-ready', !curSect || canPromote || canStipend);
         secBtn.innerHTML = `
-          <span class="do-icon-wrap">${IC.sect}<small class="do-pill">${curSect ? curSect.name.slice(0, 2) : '拜师'}</small></span>
+          <span class="do-icon-wrap">${IC.sect}<small class="do-pill">${curSect ? (canPromote ? '可晋升' : getSectRankCfg().name.slice(0, 2)) : '拜师'}</small></span>
           <span class="do-label">宗门</span>
         `;
       }
@@ -3779,16 +4874,17 @@
       <span class="do-label">任务</span>
     `;
 
-    // 右上 1：历练闯关
+    // 右上 1：历练闯关（若下一关有精英特性，小胶囊标出特性字，如 5关·狂）
     const nextStage = state.stageCleared + 1;
     const boss = GAME_DATA.getStageBoss(nextStage);
     const sBtn = $('btn-stage');
     sBtn.classList.add('accent-stage');
+    const stagePill = boss.trait ? `${nextStage}关·${boss.trait.short}` : `${nextStage}关`;
     sBtn.innerHTML = `
-      <span class="do-icon-wrap">${IC.sword}<small class="do-pill">${nextStage}关</small></span>
+      <span class="do-icon-wrap">${IC.sword}<small class="do-pill">${stagePill}</small></span>
       <span class="do-label">历练</span>
     `;
-    sBtn.title = `挑战第 ${nextStage} 关（妖力 ${fmt(boss.cp)}）`;
+    sBtn.title = `挑战第 ${nextStage} 关（妖力 ${fmt(boss.cp)}${boss.trait ? ` · ${boss.trait.name}` : ''}）`;
 
     // 右上 2：出战队伍（统一管理灵兽 + 道侣 + 羁绊）
     const tmBtn = $('btn-team');
@@ -3883,18 +4979,43 @@
   function openStatsModal() {
     const st = getPlayerStats();
     const rates = getAfkRates();
-    $('info-modal-title').textContent = `道友属性 · ${GAME_DATA.getRealmName(state.level)}`;
+    const form = getCurrentHeroForm();
+    const curSect = state.sectId ? GAME_DATA.SECTS.find(s => s.id === state.sectId) : null;
+    const activeBondsN = getActiveBonds().length;
+    const nextForm = GAME_DATA.HERO_FORMS[form.stage + 1] || null;
+    const formsHtml = GAME_DATA.HERO_FORMS.map((f) => {
+      const ok = (state.heroStage || 0) >= f.stage;
+      return `<span class="cup-chip ${ok ? 'ok' : ''}">Lv.${f.minLv} ${f.title || f.name.slice(0, 4)}</span>`;
+    }).join('');
+
+    $('info-modal-title').textContent = '道友境界';
     $('info-modal-body').innerHTML = `
-      <div class="stats-sheet">
-        <div class="ss-row"><span>总战力</span><b class="c-gold">${fmt(getPlayerCP())}</b></div>
-        <div class="ss-row"><span>生命 / 攻击</span><b>${fmt(st.hp)} / ${fmt(st.atk)}</b></div>
-        <div class="ss-row"><span>防御 / 身法</span><b>${fmt(st.def)} / ${fmt(st.spd)}</b></div>
-        <hr/>
-        <div class="ss-row"><span>暴击 / 连击</span><b class="c-gold">${st.crit}% / ${st.combo}%</b></div>
-        <div class="ss-row"><span>闪避 / 吸血</span><b class="c-green">${st.dodge}% / ${st.lifesteal}%</b></div>
-        <hr/>
-        <div class="ss-row"><span>挂机收益</span><b>${rates.stonesPerSec}💎/秒 · ${rates.peachesPerMin}🍑/分</b></div>
+      <div class="kpi-hero-row" style="align-items:center">
+        <div style="display:flex;align-items:center;gap:12px">
+          <img src="${form.img}" alt="来福" style="width:54px;height:54px;border-radius:14px;object-fit:cover;border:1.5px solid #d9a441" />
+          <div class="kpi-main">
+            <small>${GAME_DATA.getRealmName(state.level)} · Lv.${state.level}${curSect ? ` · ${curSect.name}` : ''}</small>
+            <b>${fmt(getPlayerCP())}</b>
+          </div>
+        </div>
+        <div class="kpi-side">
+          <div><small>化形倍率</small><b>×${form.mult.toFixed(2)}</b></div>
+          ${activeBondsN > 0 ? `<div><small>羁绊</small><b>${activeBondsN}</b></div>` : ''}
+        </div>
       </div>
+
+      <div class="clean-detail-info" style="margin-bottom:12px">
+        <div class="stats-sheet" style="gap:6px">
+          <div class="ss-row" style="color:#5c4d3c"><span>生命 / 攻击</span><b style="color:#2b2116">${fmt(st.hp)} / ${fmt(st.atk)}</b></div>
+          <div class="ss-row" style="color:#5c4d3c"><span>防御 / 身法</span><b style="color:#2b2116">${fmt(st.def)} / ${fmt(st.spd)}</b></div>
+          <div class="ss-row" style="color:#5c4d3c"><span>暴击 / 连击</span><b style="color:#9a5b13">${st.crit}% / ${st.combo}%</b></div>
+          <div class="ss-row" style="color:#5c4d3c"><span>闪避 / 吸血</span><b style="color:#166534">${st.dodge}% / ${st.lifesteal}%</b></div>
+          <div class="ss-row" style="color:#5c4d3c;border-top:1px solid rgba(154,91,19,0.18);padding-top:6px;margin-top:2px"><span>挂机收益</span><b style="color:#2b2116">${rates.stonesPerSec} 灵石/秒 · ${rates.peachesPerMin} 仙桃/分</b></div>
+        </div>
+      </div>
+
+      <div class="clean-sec-title">大境界化形${nextForm ? `（下阶 Lv.${nextForm.minLv} 渡劫）` : '（已达至境）'}</div>
+      <div class="clean-unlock-pills">${formsHtml}</div>
     `;
     $('info-modal').classList.remove('hidden');
   }
@@ -3909,10 +5030,10 @@
       if (cRate === 0 && nRate === 0) return '';
       return `<div class="rate-row"><span style="color:${r.color};font-weight:700">${r.name}</span><span>${cRate}%</span>${next ? `<span class="rate-arrow">→</span><span style="color:${nRate > cRate ? '#4ade80' : '#9ca3af'}">${nRate}%</span>` : '<span>MAX</span>'}</div>`;
     }).join('');
-    let actionHtml = isMax ? `<button class="btn-secondary" disabled>灵树已达最高境界</button>`
-      : upgrading ? `<div class="up-status">⏳ 灵树蜕变中，剩余 <b>${Math.ceil((state.treeUpgradeEnd - Date.now()) / 1000)} 秒</b></div><button class="btn-primary" id="btn-tree-speedup">🟢 消耗 5 玉璧立即完成</button>`
-      : `<button class="${state.stones >= next.cost ? 'btn-primary' : 'btn-secondary'}" id="btn-tree-do-upgrade">升级至 Lv.${next.lv}（消耗 ${fmt(next.cost)}💎 · ${next.time}秒）</button>`;
-    $('tree-modal-body').innerHTML = `<div class="tree-lv-header">当前灵树：<b>Lv.${state.treeLv}</b></div><div class="rate-table"><div class="rate-head"><span>品质</span><span>当前</span>${next ? '<span></span><span>下级</span>' : '<span>状态</span>'}</div>${rowsHtml}</div><div class="tree-actions">${actionHtml}</div>`;
+    let actionHtml = isMax ? `<button class="cr-btn full" disabled>灵树已达最高境界</button>`
+      : upgrading ? `<div class="up-status">蜕变中 · 剩余 <b>${Math.ceil((state.treeUpgradeEnd - Date.now()) / 1000)} 秒</b></div><button class="cr-btn gold full" id="btn-tree-speedup">5 玉璧立即完成</button>`
+      : `<button class="cr-btn ${state.stones >= next.cost ? 'gold' : ''} full" id="btn-tree-do-upgrade">升级至 Lv.${next.lv} · ${fmt(next.cost)}灵石（${next.time}秒）</button>`;
+    $('tree-modal-body').innerHTML = `<div class="clean-summary-strip"><span>当前灵树</span><b>Lv.${state.treeLv}</b></div><div class="rate-table"><div class="rate-head"><span>品质</span><span>当前</span>${next ? '<span></span><span>下级</span>' : '<span>状态</span>'}</div>${rowsHtml}</div><div class="tree-actions" style="margin-top:14px">${actionHtml}</div>`;
     if ($('btn-tree-do-upgrade')) $('btn-tree-do-upgrade').onclick = () => { startTreeUpgrade(); renderTreeModal(); };
     if ($('btn-tree-speedup')) $('btn-tree-speedup').onclick = () => { speedUpTreeUpgrade(); renderTreeModal(); };
   }
@@ -3925,9 +5046,9 @@
     const optionsHtml = GAME_DATA.RARITIES.map(r => `<option value="${r.id}" ${state.autoConfig.minRarity === r.id ? 'selected' : ''}>${r.name} 及以上暂停</option>`).join('');
     $('auto-modal-body').innerHTML = `
       <div class="auto-form">
-        <label class="form-row"><span>保留最低品质：</span><select id="sel-min-rarity">${optionsHtml}</select></label>
-        <label class="form-row check-row"><input type="checkbox" id="chk-higher-cp" ${state.autoConfig.onlyHigherCp ? 'checked' : ''} /><span>仅保留 <b>战力更高</b> 的装备</span></label>
-        <button class="btn-primary" id="btn-auto-start">${state.autoConfig.enabled ? '停止自动砍树' : '保存并启动自动砍树'}</button>
+        <label class="form-row"><span>保留品质</span><select id="sel-min-rarity">${optionsHtml}</select></label>
+        <label class="form-row check-row"><input type="checkbox" id="chk-higher-cp" ${state.autoConfig.onlyHigherCp ? 'checked' : ''} /><span>仅保留战力更高的装备</span></label>
+        <button class="cr-btn gold full" id="btn-auto-start">${state.autoConfig.enabled ? '停止自动砍树' : '启动自动砍树'}</button>
       </div>
     `;
     $('sel-min-rarity').onchange = (e) => { state.autoConfig.minRarity = Number(e.target.value); saveState(); renderAutoButton(); };
@@ -3940,7 +5061,7 @@
     $('btn-debug-open').onclick = () => $('debug-modal').classList.remove('hidden');
     $('btn-dbg-evolve').onclick = () => {
       $('debug-modal').classList.add('hidden');
-      const curForm = GAME_DATA.getHeroForm(state.level);
+      const curForm = getCurrentHeroForm();
       const nextStageIdx = (curForm.stage + 1) % GAME_DATA.HERO_FORMS.length;
       const targetForm = GAME_DATA.HERO_FORMS[nextStageIdx];
       state.level = Math.max(targetForm.minLv, nextStageIdx === 0 ? 1 : targetForm.minLv);
@@ -3948,6 +5069,25 @@
       saveState();
       triggerEvolutionCinema(curForm, targetForm);
     };
+    if ($('btn-dbg-tribulation')) {
+      $('btn-dbg-tribulation').onclick = () => {
+        $('debug-modal').classList.add('hidden');
+        const nextStage = Math.min(GAME_DATA.HERO_FORMS.length - 1, (state.heroStage || 0) + 1);
+        const targetForm = GAME_DATA.HERO_FORMS[nextStage];
+        if (state.level < targetForm.minLv) state.level = targetForm.minLv;
+        if (state.heroStage >= nextStage) state.heroStage = nextStage - 1;
+        saveState();
+        renderAll();
+        startTribulationBattle();
+      };
+    }
+    if ($('btn-dbg-event')) {
+      $('btn-dbg-event').onclick = () => {
+        $('debug-modal').classList.add('hidden');
+        const ev = GAME_DATA.CHOP_EVENTS[Math.floor(Math.random() * GAME_DATA.CHOP_EVENTS.length)];
+        openChopEventModal(ev.id);
+      };
+    }
     $('btn-dbg-lv5').onclick = () => {
       state.level += 5;
       SFX.levelUp();
@@ -3965,6 +5105,9 @@
       state.dungeons.stone_mine.left = 3;
       state.arena.left = 5;
       state.dualCultUsed = 0;
+      state.sectStipendClaimed = false;
+      state.chattedCompanions = [];
+      if (state.sectId) state.sectContrib = (state.sectContrib || 0) + 120;
       $('debug-modal').classList.add('hidden');
       checkNewUnlocks();
       saveState();
@@ -4040,6 +5183,7 @@
     $('btn-sect').onclick = openSectModal;
     $('btn-manual').onclick = openManualModal;
     $('btn-tasks').onclick = openQuestModal;
+    if ($('btn-tribulation')) $('btn-tribulation').onclick = startTribulationBattle;
     $('btn-stage').onclick = startStageBattle;
     $('btn-team').onclick = () => openTeamModal();
     $('btn-gacha').onclick = () => openGachaModal('summon');
@@ -4048,10 +5192,10 @@
     $('stage-beasts').onclick = () => openTeamModal('beasts');
     $('tab-gacha-summon').onclick = () => { gachaTab = 'summon'; renderGachaModal(); };
     $('tab-gacha-roster').onclick = () => { gachaTab = 'roster'; renderGachaModal(); };
-    $('tab-manual-equip').onclick = () => { manualTab = 'equip'; renderManualModal(); };
-    $('tab-manual-draw').onclick = () => { manualTab = 'draw'; renderManualModal(); };
+    $('tab-manual-equip').onclick = () => { manualTab = 'equip'; selectedManualId = null; renderManualModal(); };
+    $('tab-manual-draw').onclick = () => { manualTab = 'draw'; selectedManualId = null; renderManualModal(); };
     $('btn-cinema-skip').onclick = skipCinema;
-    $('hud-profile').onclick = openBagModal;
+    $('hud-profile').onclick = openStatsModal;
     $('battle-speed-btn').onclick = () => {
       state.battleSpeed = state.battleSpeed === 1 ? 2 : 1;
       $('battle-speed-btn').textContent = `${state.battleSpeed}x 倍速`;
@@ -4080,11 +5224,33 @@
     };
 
     document.querySelectorAll('[data-close]').forEach(btn => {
-      btn.onclick = () => $(btn.dataset.close).classList.add('hidden');
+      btn.onclick = () => {
+        if (btn.dataset.close === 'manual-modal') selectedManualId = null;
+        if (btn.dataset.close === 'team-modal') selectedCompId = null;
+        $(btn.dataset.close).classList.add('hidden');
+      };
+    });
+
+    if ($('btn-battle-exit')) {
+      $('btn-battle-exit').onclick = () => closeBattle();
+    }
+
+    // 点击居中浮窗外的暗幕遮罩即可快速关闭
+    document.querySelectorAll('#bag-modal, #quest-modal, #sect-modal, #team-modal, #manual-modal, #dungeon-modal, #arena-modal, #tree-modal, #auto-modal, #gacha-modal, #debug-modal, #info-modal').forEach(ov => {
+      ov.addEventListener('click', (e) => {
+        if (e.target === ov) {
+          if (ov.id === 'manual-modal') selectedManualId = null;
+          if (ov.id === 'team-modal') selectedCompId = null;
+          ov.classList.add('hidden');
+        }
+      });
     });
 
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Space' && !$('compare-overlay').classList.contains('hidden')) {
+      if (e.code === 'Space' && battleActive && typeof battleManualAttackHook === 'function') {
+        e.preventDefault();
+        battleManualAttackHook();
+      } else if (e.code === 'Space' && !$('compare-overlay').classList.contains('hidden')) {
         e.preventDefault();
         const ni = inspectingBagUid ? state.bag.find(x => x.uid === inspectingBagUid) : state.pendingGear;
         const oi = ni ? state.equipped[ni.slotId] : null;

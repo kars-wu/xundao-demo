@@ -4,7 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>来福修仙录 · 寻道大千-like 极简 Demo</title>
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=12" />
 </head>
 <body>
   <div class="app-shell">
@@ -15,7 +18,7 @@
 
       <!-- 悬浮通透顶部 HUD（无纯色黑条） -->
       <header class="top-hud">
-        <div class="hud-profile" id="hud-profile" title="点击查看完整属性">
+        <div class="hud-profile" id="hud-profile" title="人物状态与化形境界">
           <div class="avatar-ring">
             <img id="hud-avatar-img" src="assets/laifu_hero.png" alt="来福" />
             <span class="avatar-lv" id="hud-level">1</span>
@@ -46,9 +49,12 @@
         </div>
       </header>
 
+      <!-- 境界圆满渡劫横幅（仅达到 Lv.13 / 25 / 37 待渡劫时浮现，平时完全隐藏不占空间） -->
+      <button class="tribulation-pill hidden" id="btn-tribulation"></button>
+
       <!-- 左上角纵向功能挂件（背包 / 挂机 / 宗门 / 功法 / 任务，纯图标+文字） -->
       <aside class="side-dock left">
-        <button class="dock-orb" id="btn-bag" title="人物状态与储物背包"></button>
+        <button class="dock-orb" id="btn-bag" title="储物背包与装备管理"></button>
         <button class="dock-orb" id="btn-afk-chest" title="领取离线/挂机收益"></button>
         <button class="dock-orb" id="btn-sect" title="宗门心法与必杀技"></button>
         <button class="dock-orb" id="btn-manual" title="藏经功法阁与秘籍升级"></button>
@@ -81,8 +87,12 @@
 
       <div class="vfx-layer" id="vfx-layer"></div>
 
-      <!-- 底部墨雾渐变操作台（极简三件套：灵树 / 砍树 / 自动砍树） -->
+      <!-- 底部墨雾渐变操作台（极简三件套：灵树 / 砍树 / 自动砍树 + 鸿运狂热条） -->
       <footer class="bottom-dock">
+        <div class="chop-fever-wrap" title="每砍 10 刀必触发【鸿运天降】：品质跃升 + 灵石修为烟花雨 + 返还 2 仙桃">
+          <div class="cf-bar"><div class="cf-fill" id="chop-fever-fill"></div></div>
+          <span class="cf-txt" id="chop-fever-txt">鸿运狂热 0/10</span>
+        </div>
         <div class="primary-row">
           <button class="side-seal" id="btn-tree-lv"></button>
 
@@ -98,13 +108,18 @@
       </footer>
     </main>
 
-    <!-- 超燃奥义动画战斗覆盖层（历练 / 副本 / 竞技场共用） -->
+    <!-- 队伍同屏动作战斗层（支持手动精准施法 + 一键自动施法） -->
     <div class="overlay hidden" id="battle-overlay">
       <div class="battle-card">
         <div class="battle-header">
           <span id="battle-stage-title">历练第 1 关</span>
-          <button class="icon-btn" id="battle-speed-btn">1x 倍速</button>
+          <div class="bh-controls">
+            <button class="icon-btn auto-skill-btn" id="battle-auto-btn" title="切换手动操作 / 自动战斗">手动战斗</button>
+            <button class="icon-btn" id="battle-speed-btn">1x 倍速</button>
+            <button class="close-btn" id="btn-battle-exit" title="退出战斗">✕</button>
+          </div>
         </div>
+        <div class="battle-trait-bar hidden" id="battle-trait-bar"></div>
 
         <div class="battle-arena" id="battle-arena-box">
           <canvas class="battle-vfx-canvas" id="battle-vfx-canvas"></canvas>
@@ -112,35 +127,62 @@
           <!-- 动漫奥义横幅 Cut-in！ -->
           <div class="battle-cutin hidden" id="battle-cutin"></div>
 
-          <div class="b-side" id="b-hero-wrap">
-            <div class="b-cp" id="battle-hero-cp">战力 0</div>
-            <img id="b-hero-img" src="assets/laifu_hero.png" alt="道友" />
-            <div class="hp-bar"><div class="hp-fill hero" id="b-hero-hp-fill"></div></div>
-            <div class="rage-bar" title="怒气满自动放必杀「开天裂地斩」"><div class="rage-fill" id="b-hero-rage-fill"></div></div>
-            <div class="hp-text" id="b-hero-hp-text">0 / 0</div>
+          <!-- 左侧：我方完整出战队伍（后排灵兽+道侣 + 前排来福） -->
+          <div class="b-party-left">
+            <div class="b-support-col" id="b-support-col"></div>
+            <div class="b-side hero-side" id="b-hero-wrap">
+              <div class="b-cp" id="battle-hero-cp">战力 0</div>
+              <img id="b-hero-img" src="assets/laifu_hero.png" alt="来福" />
+              <div class="hp-bar"><div class="hp-fill hero" id="b-hero-hp-fill"></div></div>
+              <div class="rage-bar" title="怒气满可释放宗门奥义"><div class="rage-fill" id="b-hero-rage-fill"></div></div>
+              <div class="hp-text" id="b-hero-hp-text">0 / 0</div>
+            </div>
           </div>
 
           <div class="vs-badge">VS</div>
 
-          <div class="b-side" id="b-boss-wrap">
+          <!-- 右侧：敌方 Boss / 对手（含意图预告 + 3格韧性条 + 元素印记） -->
+          <div class="b-side boss-side" id="b-boss-wrap">
+            <div class="boss-intent normal" id="b-boss-intent">⚔️ 意图：妖爪猛攻</div>
             <div class="b-cp boss" id="battle-boss-cp">妖力 0</div>
             <img id="b-boss-img" src="assets/boss_cut.png" alt="敌方" />
             <div class="hp-bar"><div class="hp-fill boss" id="b-boss-hp-fill"></div></div>
+            <div class="boss-poise-row" id="b-boss-poise"></div>
             <div class="hp-text" id="b-boss-hp-text">0 / 0</div>
+            <div class="boss-status-row" id="b-boss-status"></div>
           </div>
         </div>
 
-        <div class="battle-active-beasts" id="battle-active-beasts"></div>
-        <div class="battle-log" id="battle-log"></div>
+        <!-- 极简单行战况播报 -->
+        <div class="battle-callout" id="battle-callout">轮到你出手！点击「挥斧攻击」、护体或下方技能</div>
+
+        <!-- 底部互动操控台（手动模式：挥斧攻击 + 护体反制 + 4格技能卡） -->
+        <div class="battle-control-panel" id="battle-control-panel">
+          <div class="battle-act-row">
+            <button class="battle-atk-bar" id="btn-battle-attack">
+              <span class="bab-ic" id="ic-battle-axe"></span>
+              <span class="bab-col">
+                <span class="bab-main">挥斧攻击</span>
+                <small class="bab-sub" id="battle-turn-hint">削韧1 · 怒气+38%</small>
+              </span>
+            </button>
+            <button class="battle-guard-btn" id="btn-battle-guard" title="本回合减伤 65%、怒气 +50%，受击自动反击并削韧！">
+              <span class="bg-main">🛡 护体反制</span>
+              <small class="bg-sub">减伤65% · 怒+50%</small>
+            </button>
+          </div>
+          <div class="battle-skill-deck" id="battle-skill-deck"></div>
+        </div>
+
         <div class="battle-result hidden" id="battle-result"></div>
       </div>
     </div>
 
-    <!-- 人物状态 & 储物背包弹窗（统一管理装备 + 一键换装/一键分解） -->
+    <!-- 储物背包弹窗 -->
     <div class="overlay hidden" id="bag-modal">
       <div class="sheet-card bag-sheet">
         <div class="sheet-header">
-          <h3>人物状态 · 储物背包</h3>
+          <h3>背包</h3>
           <div class="bag-head-right">
             <span class="bag-cap-pill" id="bag-cap-pill">0 / 36</span>
             <button class="close-btn" data-close="bag-modal">✕</button>
@@ -185,22 +227,22 @@
       </div>
     </div>
 
-    <!-- 宗门心法与必杀技弹窗 (Lv.4，横排 3 选 1) -->
+    <!-- 宗门弹窗 (Lv.4) -->
     <div class="overlay hidden" id="sect-modal">
       <div class="sheet-card sect-sheet">
         <div class="sheet-header">
-          <h3>仙门三选一 · 心法奥义</h3>
+          <h3>宗门</h3>
           <button class="close-btn" data-close="sect-modal">✕</button>
         </div>
         <div class="sheet-body sect-body" id="sect-modal-body"></div>
       </div>
     </div>
 
-    <!-- 统一出战队伍弹窗（同时管理：护法灵兽 + 同行道侣 + 羁绊共鸣） -->
+    <!-- 统一出战队伍弹窗 -->
     <div class="overlay hidden" id="team-modal">
       <div class="sheet-card team-sheet">
         <div class="sheet-header">
-          <h3>出战队伍</h3>
+          <h3>队伍</h3>
           <div class="gacha-head-right">
             <span class="bag-cap-pill" id="comp-dual-pill">双修 3/3</span>
             <button class="close-btn" data-close="team-modal">✕</button>
@@ -217,11 +259,11 @@
       </div>
     </div>
 
-    <!-- 藏经功法阁 · 秘籍与技能升级弹窗 (Lv.7，极简双页签：我的功法 / 藏经参悟) -->
+    <!-- 藏经功法阁弹窗 (Lv.7) -->
     <div class="overlay hidden" id="manual-modal">
       <div class="sheet-card">
         <div class="sheet-header">
-          <h3>藏经功法阁</h3>
+          <h3>功法</h3>
           <div class="gacha-head-right">
             <span class="bag-cap-pill" id="manual-shards-pill">残页 0</span>
             <button class="close-btn" data-close="manual-modal">✕</button>
@@ -239,7 +281,7 @@
     <div class="overlay hidden" id="dungeon-modal">
       <div class="sheet-card">
         <div class="sheet-header">
-          <h3>🏔️ 秘境副本（每日刷资源）</h3>
+          <h3>秘境</h3>
           <button class="close-btn" data-close="dungeon-modal">✕</button>
         </div>
         <div class="sheet-body" id="dungeon-modal-body"></div>
@@ -250,7 +292,7 @@
     <div class="overlay hidden" id="arena-modal">
       <div class="sheet-card">
         <div class="sheet-header">
-          <h3>🏆 斗法竞技场（百强榜）</h3>
+          <h3>斗法</h3>
           <button class="close-btn" data-close="arena-modal">✕</button>
         </div>
         <div class="sheet-body" id="arena-modal-body"></div>
@@ -261,7 +303,7 @@
     <div class="overlay hidden" id="tree-modal">
       <div class="sheet-card">
         <div class="sheet-header">
-          <h3>🌳 仙树培育与爆率表</h3>
+          <h3>灵树培育</h3>
           <button class="close-btn" data-close="tree-modal">✕</button>
         </div>
         <div class="sheet-body" id="tree-modal-body"></div>
@@ -272,14 +314,14 @@
     <div class="overlay hidden" id="auto-modal">
       <div class="sheet-card">
         <div class="sheet-header">
-          <h3>🤖 自动砍树过滤规则</h3>
+          <h3>自动砍树</h3>
           <button class="close-btn" data-close="auto-modal">✕</button>
         </div>
         <div class="sheet-body" id="auto-modal-body"></div>
       </div>
     </div>
 
-    <!-- 通用详情弹窗（属性 / 装备 / 解锁路线） -->
+    <!-- 通用详情弹窗 -->
     <div class="overlay hidden" id="info-modal">
       <div class="sheet-card">
         <div class="sheet-header">
@@ -294,15 +336,15 @@
     <div class="overlay hidden" id="gacha-modal">
       <div class="sheet-card gacha-sheet">
         <div class="sheet-header">
-          <h3>🎴 灵兽召唤池</h3>
+          <h3>灵兽召唤</h3>
           <div class="gacha-head-right">
-            <span class="gacha-jade-pill">🟢 <b id="gacha-jade-num">30</b></span>
+            <span class="bag-cap-pill">玉璧 <b id="gacha-jade-num">30</b></span>
             <button class="close-btn" data-close="gacha-modal">✕</button>
           </div>
         </div>
         <div class="gacha-tabs">
-          <button class="g-tab active" id="tab-gacha-summon">召唤卡池</button>
-          <button class="g-tab" id="tab-gacha-roster">灵兽图鉴 (0/10)</button>
+          <button class="g-tab active" id="tab-gacha-summon">召唤</button>
+          <button class="g-tab" id="tab-gacha-roster">图鉴 (0/10)</button>
         </div>
         <div class="sheet-body" id="gacha-body"></div>
       </div>
@@ -385,7 +427,9 @@
         </div>
         <div class="sheet-body debug-grid">
           <p class="debug-desc">快速测试各等级解锁节点、来福大境界化形进化、UR 碎屏抽卡、副本与竞技场：</p>
-          <button class="btn-warn" id="btn-dbg-evolve">✨ 触发来福【下一大阶化形进化】演出</button>
+          <button class="btn-warn" id="btn-dbg-tribulation">⚡ 立即开启【大境界渡劫试炼战】</button>
+          <button class="btn-secondary" id="btn-dbg-event">🎲 立即触发【砍树随机奇遇】（黑市/丹炉/裂缝）</button>
+          <button class="btn-warn" id="btn-dbg-evolve">✨ 直接看【来福化形进化】演出</button>
           <button class="btn-primary" id="btn-dbg-lv5">⬆️ 角色立即升 5 级（触发解锁庆典）</button>
           <button class="btn-primary" id="btn-dbg-unlock-all">🔓 一键解锁全部玩法（宗门/抽卡/道侣/功法/副本/斗法）</button>
           <button class="btn-warn" id="btn-dbg-encounter">🌸 立即触发【道侣仙缘奇遇】</button>
@@ -403,9 +447,9 @@
     <div class="toast" id="toast"></div>
   </div>
 
-  <script src="data.js?v=4"></script>
-  <script src="audio.js?v=4"></script>
-  <script src="gacha_vfx.js?v=4"></script>
-  <script src="game.js?v=4"></script>
+  <script src="data.js?v=12"></script>
+  <script src="audio.js?v=12"></script>
+  <script src="gacha_vfx.js?v=12"></script>
+  <script src="game.js?v=12"></script>
 </body>
 </html>

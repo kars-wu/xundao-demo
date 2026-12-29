@@ -1,12 +1,14 @@
 // ============================================================
-// 来福修仙录 · 寻道大千-like 完整平衡数值与系统配置表 (data.js)
-// 统一指数成长主轴 P(lv) = 1.135^(lv-1) + 边际递减减伤公式，杜绝数值崩坏
+// 来福修仙录 · 寻道大千-like 抗膨胀平衡数值与系统配置表 (data.js)
+// 多项式成长主轴 P(lv) = 1 + 0.24*(lv-1) + 0.018*(lv-1)^2 + 饱和系数 + 边际递减减伤
+// 彻底杜绝后期 10 位数战力崩坏与 EXP 断层
 // ============================================================
 
 const GAME_DATA = (() => {
-  // 统一成长主轴（每升 1 级约 +13.5%，40 级约 140 倍，平滑且永不发散）
+  // 多项式抗膨胀成长主轴（Lv.1=1, Lv.40≈38, Lv.100≈201, Lv.200≈762，永不指数爆炸）
   function powerCurve(lv) {
-    return Math.pow(1.135, Math.max(0, lv - 1));
+    const x = Math.max(0, lv - 1);
+    return 1 + 0.24 * x + 0.018 * x * x;
   }
 
   // 7 档装备品质（每高一档约 +20% 提升，既上头又不会破坏曲线）
@@ -103,6 +105,30 @@ const GAME_DATA = (() => {
     { key: 'lifesteal', name: '吸血', color: '#fb7185', desc: '造成伤害按比例回复生命' }
   ];
 
+  // 装备词条流派共鸣（穿戴 2 / 4 件含同词条装备激活真实战斗质变，让二选一有深度取舍！）
+  const AFFIX_SETS = {
+    crit: {
+      key: 'crit', name: '破军暴击流', color: '#f59e0b',
+      t2: { name: '2件·剑心', desc: '暴击伤害 +20%', bonus: { critDmgBonus: 0.20 } },
+      t4: { name: '4件·诛仙', desc: '每次暴击额外回复 14% 怒气，奥义更快！', effect: 'crit_rage' }
+    },
+    combo: {
+      key: 'combo', name: '疾风连击流', color: '#38bdf8',
+      t2: { name: '2件·追风', desc: '攻击 +10%、身法 +10%', bonus: { atkPct: 0.10, spdPct: 0.10 } },
+      t4: { name: '4件·狂澜', desc: '连击时额外削减 Boss 1 格韧性（极速破防！）', effect: 'combo_poise' }
+    },
+    dodge: {
+      key: 'dodge', name: '幻影闪避流', color: '#34d399',
+      t2: { name: '2件·凌波', desc: '闪避 +8%、反击倍率 +45%', bonus: { dodge: 8, counterMult: 0.45 } },
+      t4: { name: '4件·镜花', desc: '每次闪避回血 8% 并回复 18% 怒气！', effect: 'dodge_surge' }
+    },
+    lifesteal: {
+      key: 'lifesteal', name: '血怒续航流', color: '#fb7185',
+      t2: { name: '2件·嗜血', desc: '生命 +14%、吸血 +6%', bonus: { hpPct: 0.14, lifesteal: 6 } },
+      t4: { name: '4件·不灭', desc: '吸血效果翻倍，低血量时攻击 +25%！', effect: 'blood_fury' }
+    }
+  };
+
   const REALMS = [
     '炼气初期', '炼气中期', '炼气后期', '炼气圆满',
     '筑基初期', '筑基中期', '筑基后期', '筑基圆满',
@@ -119,10 +145,10 @@ const GAME_DATA = (() => {
     { lv: 4,  cost: 580,   time: 12, rates: [ 6, 23, 35, 25,  10,   1,   0] },
     { lv: 5,  cost: 1250,  time: 18, rates: [ 0, 14, 31, 33,  18,   4,   0] },
     { lv: 6,  cost: 2600,  time: 24, rates: [ 0,  6, 22, 36,  26,   9,   1] },
-    { lv: 7,  cost: 5400,  time: 30, rates: [ 0,  0, 14, 33,  33,  17,   3] },
-    { lv: 8,  cost: 11000, time: 40, rates: [ 0,  0,  5, 24,  38,  26,   7] },
-    { lv: 9,  cost: 22000, time: 50, rates: [ 0,  0,  0, 14,  35,  36,  15] },
-    { lv: 10, cost: 45000, time: 60, rates: [ 0,  0,  0,  5,  27,  43,  25] }
+    { lv: 7,  cost: 3600,  time: 30, rates: [ 0,  0, 14, 33,  33,  17,   3] },
+    { lv: 8,  cost: 6800,  time: 40, rates: [ 0,  0,  5, 24,  38,  26,   7] },
+    { lv: 9,  cost: 12000, time: 50, rates: [ 0,  0,  0, 14,  35,  36,  15] },
+    { lv: 10, cost: 20000, time: 60, rates: [ 0,  0,  0,  5,  27,  43,  25] }
   ];
 
   const BOSS_NAMES = [
@@ -147,8 +173,16 @@ const GAME_DATA = (() => {
   ];
 
   // ============================================================
-  // 1. 宗门系统（Lv.4 解锁：横排 3 选 1 + 可升级宗门必杀技，含整活神宗「合欢宗」）
+  // 1. 宗门系统（Lv.4 解锁：横排 3 选 1 + 宗门晋升职阶 + 2选1流派专精分支）
   // ============================================================
+  const SECT_RANKS = [
+    { lv: 0, name: '外门弟子', needContrib: 0,    atkPct: 0.00, hpPct: 0.00, startRage: 0,  stipendStones: 80,  perk: '初入宗门，解锁宗门基础心法与奥义' },
+    { lv: 1, name: '内门精英', needContrib: 60,   atkPct: 0.06, hpPct: 0.06, startRage: 15, stipendStones: 160, perk: '解锁【宗门流派专精二选一】 · 开局怒气 +15%' },
+    { lv: 2, name: '真传弟子', needContrib: 160,  atkPct: 0.14, hpPct: 0.14, startRage: 25, stipendStones: 280, perk: '全属性 +14% · 开局怒气 +25% · 每日俸禄翻倍' },
+    { lv: 3, name: '护法长老', needContrib: 320,  atkPct: 0.24, hpPct: 0.24, startRage: 40, stipendStones: 450, perk: '全属性 +24% · 开局怒气 +40% · 奥义额外削韧 +1' },
+    { lv: 4, name: '宗门圣子', needContrib: 550,  atkPct: 0.36, hpPct: 0.36, startRage: 55, stipendStones: 720, perk: '全属性 +36% · 开局怒气 +55% · 奥义伤害额外 ×1.2' }
+  ];
+
   const SECTS = [
     {
       id: 'qingyun', name: '青云剑宗', tag: '暴击爆发', badge: '剑', color: '#38bdf8',
@@ -160,7 +194,11 @@ const GAME_DATA = (() => {
       ultType: 'crit_burst',
       ultBaseMult: 2.20,
       ultPerLv: 0.14,
-      ultDesc: (lv) => `召唤万道剑气齐射，造成 ${Math.round((2.20 + (lv - 1) * 0.14) * 100)}% 伤害且必定暴击`
+      ultDesc: (lv) => `召唤万道剑气齐射，造成 ${Math.round((2.20 + (lv - 1) * 0.14) * 100)}% 伤害且必定暴击`,
+      branches: [
+        { id: 'qy_swift', name: '御风残剑派', desc: '普攻暴击时附加【剑印】并额外回 12% 怒气', bonus: { crit: 6, spdPct: 0.10 } },
+        { id: 'qy_heavy', name: '重剑无锋派', desc: '宗门奥义无视敌方 40% 防御且爆伤 +25%', bonus: { atkPct: 0.12, critDmgBonus: 0.25 } }
+      ]
     },
     {
       id: 'xuanlei', name: '玄雷殿', tag: '极速连击', badge: '雷', color: '#c084fc',
@@ -172,7 +210,11 @@ const GAME_DATA = (() => {
       ultType: 'multi3',
       ultBaseMult: 0.86,
       ultPerLv: 0.06,
-      ultDesc: (lv) => `连续劈落 3 道天雷，每道造成 ${Math.round((0.86 + (lv - 1) * 0.06) * 100)}% 攻击伤害`
+      ultDesc: (lv) => `连续劈落 3 道天雷，每道造成 ${Math.round((0.86 + (lv - 1) * 0.06) * 100)}% 攻击伤害`,
+      branches: [
+        { id: 'xl_chain', name: '紫霄连雷脉', desc: '每次连击自动给敌方挂【⚡感电】印记', bonus: { combo: 8, spdPct: 0.12 } },
+        { id: 'xl_over',  name: '天劫超载脉', desc: '触发【⚡🔥雷火超载】时伤害额外提升 40%', bonus: { atkPct: 0.12, crit: 5 } }
+      ]
     },
     {
       id: 'hehuan', name: '合欢宗', tag: '魅惑双修', badge: '欢', color: '#f472b6',
@@ -184,7 +226,11 @@ const GAME_DATA = (() => {
       ultType: 'hehuan_charm',
       ultBaseMult: 1.78,
       ultPerLv: 0.12,
-      ultDesc: (lv) => `粉红桃心魅惑轰出 ${Math.round((1.78 + (lv - 1) * 0.12) * 100)}% 伤害并回血 ${Math.min(45, 24 + (lv - 1) * 2)}%（每同行 1 位道侣额外增伤 18%！）`
+      ultDesc: (lv) => `粉红桃心魅惑轰出 ${Math.round((1.78 + (lv - 1) * 0.12) * 100)}% 伤害并回血 ${Math.min(45, 24 + (lv - 1) * 2)}%（每同行 1 位道侣额外增伤 18%！）`,
+      branches: [
+        { id: 'hh_charm', name: '摄魂魅影诀', desc: '闪避或护体反击时额外回复 10% 最大生命', bonus: { dodge: 8, counterMult: 0.40 } },
+        { id: 'hh_dual',  name: '同心双修道', desc: '同行道侣助阵威能 +30%，冷却缩短 1 回合', bonus: { hpPct: 0.14, lifesteal: 8 } }
+      ]
     }
   ];
 
@@ -205,6 +251,13 @@ const GAME_DATA = (() => {
       pledgeLine: '「竟肯将《青莲剑诀》孤本相赠……来福，此生剑道，我愿与你共赴。」',
       dualLine: '「来福，敛息静气，随我同运青云太极剑意！」',
       rejectLine: '「……来福，你我萍水相逢，切莫唐突，容后再议。」',
+      chat: {
+        prompt: '云瑶擦拭着青莲剑，淡淡问你：「剑道讲求一往无前，你挥斧砍树时，心中所想为何？」',
+        options: [
+          { text: '「唯快不破，一斧斩尽眼前阻碍！」', best: true, reply: '云瑶眼底闪过一丝赞许：「不错，虽执重斧，却有剑心。这瓶剑气灵液便赠你。」' },
+          { text: '「想着一会儿能不能掉个大红装卖钱……」', best: false, reply: '云瑶微微蹙眉轻叹：「俗气……不过倒也坦诚，拿些灵石去吧。」' }
+        ]
+      },
       avatarSvg: `<svg viewBox="0 0 64 64" fill="none"><defs><radialGradient id="c1" cx="50%" cy="35%" r="65%"><stop offset="0%" stop-color="#0284c7"/><stop offset="100%" stop-color="#0f172a"/></radialGradient></defs><rect width="64" height="64" rx="14" fill="url(#c1)"/><circle cx="32" cy="24" r="10" fill="#fef3c7"/><path d="M18 28C18 16 24 11 32 11C40 11 46 16 46 28C43 20 38 17 32 17C26 17 21 20 18 28Z" fill="#1e293b"/><path d="M16 58C18 42 24 36 32 36C40 36 46 42 48 58H16Z" fill="#38bdf8"/><path d="M26 37L32 45L38 37" stroke="#fef08a" stroke-width="2"/><path d="M48 16L54 10M50 10L54 14" stroke="#7dd3fc" stroke-width="2" stroke-linecap="round"/></svg>`
     },
     {
@@ -220,6 +273,13 @@ const GAME_DATA = (() => {
       pledgeLine: '「《九转长生经》正是药谷梦寐以求的奇书！来福，以后我都听你的~」',
       dualLine: '「来福乖，边吃灵桃边运周天，修为涨得最快啦~」',
       rejectLine: '「呀！来福别急嘛，人家还害羞呢，多陪我说说话、吃吃灵桃嘛~」',
+      chat: {
+        prompt: '苏清婉眨着亮晶晶的大眼睛，递来两颗刚炼好的丹药：「来福猜猜哪颗是甜桃味灵丹？」',
+        options: [
+          { text: '「左边这颗！闻着有你衣袖上的桃花香！」', best: true, reply: '苏清婉脸颊微红笑弯了眼：「来福鼻子真灵呀！这几颗仙桃都奖励给你~」' },
+          { text: '「我全都要！小孩子才做选择！」', best: false, reply: '苏清婉捂嘴轻笑：「贪吃小狗！左边给你吃，右边可苦得很呢~」' }
+        ]
+      },
       avatarSvg: `<svg viewBox="0 0 64 64" fill="none"><defs><radialGradient id="c2" cx="50%" cy="35%" r="65%"><stop offset="0%" stop-color="#059669"/><stop offset="100%" stop-color="#06281e"/></radialGradient></defs><rect width="64" height="64" rx="14" fill="url(#c2)"/><circle cx="32" cy="24" r="10" fill="#fef3c7"/><path d="M19 29C19 16 24 12 32 12C40 12 45 16 45 29C42 21 37 18 32 18C27 18 22 21 19 29Z" fill="#27272a"/><circle cx="22" cy="18" r="3" fill="#6ee7b7"/><circle cx="42" cy="18" r="3" fill="#6ee7b7"/><path d="M16 58C18 42 24 36 32 36C40 36 46 42 48 58H16Z" fill="#10b981"/><path d="M26 38L32 46L38 38" stroke="#fef08a" stroke-width="2"/></svg>`
     },
     {
@@ -235,6 +295,13 @@ const GAME_DATA = (() => {
       pledgeLine: '「好烈的一部《离火焚天掌》！算你小子有眼光，本帝准你共修了！」',
       dualLine: '「不错嘛小狗，竟能接住本帝的赤霄阳火，再来一轮！」',
       rejectLine: '「哼，好大的狗胆！想邀本帝同修，先拿出点诚意打动本帝再说！」',
+      chat: {
+        prompt: '赤霄女帝长枪顿地，挑眉俯视着你：「三界强者如云，你这只卷毛小狗凭什么敢站本帝身旁？」',
+        options: [
+          { text: '「凭我敢陪你杀穿九霄、掀翻混沌魔尊！」', best: true, reply: '赤霄女帝放声大笑：「好狂的狗胆！本帝就赏识你这股傲气，赏！」' },
+          { text: '「凭我毛茸茸的，冬天抱着暖和……」', best: false, reply: '赤霄女帝冷哼一声却没忍住揉了揉你的狗头：「没出息，勉强留你当个暖手宝吧。」' }
+        ]
+      },
       avatarSvg: `<svg viewBox="0 0 64 64" fill="none"><defs><radialGradient id="c3" cx="50%" cy="35%" r="65%"><stop offset="0%" stop-color="#dc2626"/><stop offset="100%" stop-color="#290a0a"/></radialGradient></defs><rect width="64" height="64" rx="14" fill="url(#c3)"/><circle cx="32" cy="24" r="10" fill="#fef3c7"/><path d="M17 30C17 15 24 10 32 10C40 10 47 15 47 30C42 20 37 17 32 17C27 17 22 20 17 30Z" fill="#7f1d1d"/><polygon points="32,7 36,14 28,14" fill="#fde047"/><path d="M16 58C18 42 24 36 32 36C40 36 46 42 48 58H16Z" fill="#ef4444"/><path d="M24 38L32 47L40 38" stroke="#fde047" stroke-width="2.2"/></svg>`
     },
     {
@@ -250,6 +317,13 @@ const GAME_DATA = (() => {
       pledgeLine: '「连《噬血魔功》都舍得送给奴家……来福，今晚月色正好呢~」',
       dualLine: '「咯咯~ 来福这身卷毛暖呼呼的，最适合月下双修了~」',
       rejectLine: '「咯咯~ 小来福这就心急啦？奴家可没那么好追，再哄哄奴家嘛~」',
+      chat: {
+        prompt: '白露妖姬晃着蓬松的雪白狐尾，俏皮眨眼：「青丘的月亮美，还是奴家更美呀？」',
+        options: [
+          { text: '「月亮再圆哪比得上你眼波流转、尾巴蓬松！」', best: true, reply: '白露妖姬掩唇咯咯直笑：「嘴真甜~ 奴家最喜欢听这个了，赏你一份大礼！」' },
+          { text: '「月下灵气最浓，正适合回去多砍十棵树！」', best: false, reply: '白露妖姬鼓起腮帮轻敲你脑袋：「呆头小狗，真不解风情！」' }
+        ]
+      },
       avatarSvg: `<svg viewBox="0 0 64 64" fill="none"><defs><radialGradient id="c4" cx="50%" cy="35%" r="65%"><stop offset="0%" stop-color="#a21caf"/><stop offset="100%" stop-color="#23072e"/></radialGradient></defs><rect width="64" height="64" rx="14" fill="url(#c4)"/><polygon points="21,20 17,8 28,15" fill="#fbcfe8"/><polygon points="43,20 47,8 36,15" fill="#fbcfe8"/><circle cx="32" cy="25" r="10" fill="#fff1f2"/><path d="M16 58C18 42 24 36 32 36C40 36 46 42 48 58H16Z" fill="#ec4899"/><path d="M26 38L32 46L38 38" stroke="#fde68a" stroke-width="2"/></svg>`
     },
     {
@@ -265,6 +339,13 @@ const GAME_DATA = (() => {
       pledgeLine: '「绝世奇书《混沌开天录》竟在你手……星命所归，我愿与你结契同修。」',
       dualLine: '「星轨交汇，你我灵台相通，今夜必有顿悟。」',
       rejectLine: '「星轨未合，缘分尚浅。待你我心意相通之日，方可共参大道。」',
+      chat: {
+        prompt: '星澜圣女轻抚旋转的浑天仪，透过薄纱凝望你：「星象显你近日有大机缘，你信命，还是信手中之斧？」',
+        options: [
+          { text: '「星象指路，我以手中神斧劈开天命！」', best: true, reply: '星澜圣女紫眸微亮，轻颔首：「顺星而逆命，好悟性。收下这份星辉馈赠。」' },
+          { text: '「全听圣女安排，躺平也能飞升！」', best: false, reply: '星澜圣女轻笑一声：「机缘虽好，亦需勤修，且拿去稳固道心吧。」' }
+        ]
+      },
       avatarSvg: `<svg viewBox="0 0 64 64" fill="none"><defs><radialGradient id="c5" cx="50%" cy="35%" r="65%"><stop offset="0%" stop-color="#6d28d9"/><stop offset="100%" stop-color="#11092b"/></radialGradient></defs><rect width="64" height="64" rx="14" fill="url(#c5)"/><circle cx="32" cy="24" r="10" fill="#fef3c7"/><path d="M18 28C18 15 24 11 32 11C40 11 46 15 46 28C42 20 37 17 32 17C27 17 22 20 18 28Z" fill="#312e81"/><path d="M32 6L33.5 10.5L38 12L33.5 13.5L32 18L30.5 13.5L26 12L30.5 10.5Z" fill="#fde047"/><path d="M16 58C18 42 24 36 32 36C40 36 46 42 48 58H16Z" fill="#8b5cf6"/></svg>`
     }
   ];
@@ -322,13 +403,42 @@ const GAME_DATA = (() => {
   ];
 
   // ============================================================
-  // 3. 功法秘籍 & 技能升级系统（Lv.7 解锁：8 本秘籍，最多装配 3 本，各有专属战斗特效）
+  // 3. 功法秘籍 & 境界质变 & 组合共鸣（Lv.4 炉火纯青 / Lv.7 登峰造极解锁实战质变！）
   // ============================================================
+  const MANUAL_COMBOS = [
+    {
+      id: 'mc_thunder_fire', name: '雷火真经', color: '#fb923c',
+      req: ['m_fire_palm', 'm_sky_thunder'],
+      desc: '同时装配《离火焚天掌》+《太虚引雷术》：雷火超载伤害 +35%，两者冷却 -1！',
+      bonus: { atkPct: 0.10, crit: 5 }
+    },
+    {
+      id: 'mc_wind_sword', name: '御剑乘风', color: '#38bdf8',
+      req: ['m_lotus_sword', 'm_wind_step'],
+      desc: '同时装配《青莲剑诀》+《缩地成寸步》：青莲剑诀必定暴击，闪避 +8%！',
+      bonus: { dodge: 8, spdPct: 0.12 }
+    },
+    {
+      id: 'mc_jade_body', name: '长生金身', color: '#34d399',
+      req: ['m_longevity', 'm_diamond_body'],
+      desc: '同时装配《九转长生经》+《金刚不坏体》：生命 +16%，护体反制额外回血 10%！',
+      bonus: { hpPct: 0.16, defPct: 0.12 }
+    },
+    {
+      id: 'mc_chaos_blood', name: '太古魔典', color: '#e879f9',
+      req: ['m_blood_art', 'm_chaos_sutra'],
+      desc: '同时装配《噬血魔功》+《混沌开天录》：全属性 +10%，奥义附带 20% 吸血！',
+      bonus: { atkPct: 0.10, hpPct: 0.10, defPct: 0.10 }
+    }
+  ];
+
   const MANUALS = [
     {
       id: 'm_lotus_sword', name: '青莲剑诀', tier: 1, type: 'active', color: '#38bdf8',
       skillType: 'dmg', baseMult: 1.45, perLv: 0.13,
       vfx: 'lotus_swords', vfxLabel: '青莲六剑穿刺阵',
+      lv4Desc: '【Lv.4 炉火纯青】额外削韧 +1，并必挂【⚔️剑印】',
+      lv7Desc: '【Lv.7 登峰造极】施放后立即回复自身 +22% 怒气',
       desc: (lv) => `主动神通：战斗中凝聚青莲剑阵飞刺敌阵，造成 ${Math.round((1.45 + (lv - 1) * 0.13) * 100)}% 伤害`,
       passive: (lv) => ({ atkPct: 0.04 + (lv - 1) * 0.012 }),
       iconSvg: `<svg viewBox="0 0 40 40" fill="none"><path d="M20 5L24 14L20 33L16 14L20 5Z" fill="#38bdf8" fill-opacity="0.35" stroke="#7dd3fc" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 22C13 18 17 20 20 26C23 20 27 18 31 22C27 28 23 30 20 31C17 30 13 28 9 22Z" fill="#0ea5e9" fill-opacity="0.35" stroke="#bae6fd" stroke-width="1.4"/><circle cx="20" cy="15" r="2.2" fill="#fff"/></svg>`
@@ -337,6 +447,8 @@ const GAME_DATA = (() => {
       id: 'm_sky_thunder', name: '太虚引雷术', tier: 2, type: 'active', color: '#fbbf24',
       skillType: 'dmg_crit', baseMult: 1.65, perLv: 0.16,
       vfx: 'sky_thunder', vfxLabel: '九霄紫金三连雷',
+      lv4Desc: '【Lv.4 炉火纯青】雷火超载引爆伤害额外 +25%',
+      lv7Desc: '【Lv.7 登峰造极】神雷威力再增 30% 且额外削韧 +1',
       desc: (lv) => `主动神通：引动九霄太虚神雷连劈敌首，造成 ${Math.round((1.65 + (lv - 1) * 0.16) * 100)}% 必暴伤害`,
       passive: (lv) => ({ atkPct: 0.06 + (lv - 1) * 0.015, crit: 3 + (lv - 1) * 0.8 }),
       iconSvg: `<svg viewBox="0 0 40 40" fill="none"><polygon points="23,5 11,22 20,22 16,35 30,17 21,17" fill="#fbbf24" fill-opacity="0.4" stroke="#fef08a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="20" cy="20" r="14" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.6"/></svg>`
@@ -345,6 +457,8 @@ const GAME_DATA = (() => {
       id: 'm_fire_palm', name: '离火焚天掌', tier: 1, type: 'active', color: '#fb923c',
       skillType: 'dmg', baseMult: 1.55, perLv: 0.14,
       vfx: 'fire_palm', vfxLabel: '焚天烈焰掌印冲击',
+      lv4Desc: '【Lv.4 炉火纯青】击中后若敌方易伤，额外造成 +35% 伤害',
+      lv7Desc: '【Lv.7 登峰造极】掌印附带真伤破甲，直接忽略敌方 50% 防御',
       desc: (lv) => `主动神通：拍出炽金离火掌印震碎妖魔，造成 ${Math.round((1.55 + (lv - 1) * 0.14) * 100)}% 伤害`,
       passive: (lv) => ({ atkPct: 0.05 + (lv - 1) * 0.013, combo: 2 + (lv - 1) * 0.6 }),
       iconSvg: `<svg viewBox="0 0 40 40" fill="none"><path d="M20 6C24 12 29 15 29 22C29 28 25 33 20 33C15 33 11 28 11 22C11 17 14 14 16 11C16 14 18 15 18 15C18 11 19 8 20 6Z" fill="#f97316" fill-opacity="0.45" stroke="#fdba74" stroke-width="1.6" stroke-linejoin="round"/><path d="M20 17C22 20 24 22 24 25C24 28 22 30 20 30C18 30 16 28 16 25C16 22 18 20 20 17Z" fill="#fef08a" fill-opacity="0.8"/></svg>`
@@ -353,6 +467,8 @@ const GAME_DATA = (() => {
       id: 'm_longevity', name: '九转长生经', tier: 2, type: 'active', color: '#34d399',
       skillType: 'heal', baseMult: 0.18, perLv: 0.02,
       vfx: 'longevity_ring', vfxLabel: '翡翠双环回春法阵',
+      lv4Desc: '【Lv.4 炉火纯青】回血同时回复自身 +25% 怒气',
+      lv7Desc: '【Lv.7 登峰造极】施放后同时触发本回合【护体减伤】',
       desc: (lv) => `主动神通：运转九转长生灵环，回复 ${Math.round((0.18 + (lv - 1) * 0.02) * 100)}% 最大生命`,
       passive: (lv) => ({ hpPct: 0.08 + (lv - 1) * 0.018, defPct: 0.06 + (lv - 1) * 0.015 }),
       iconSvg: `<svg viewBox="0 0 40 40" fill="none"><circle cx="20" cy="20" r="13" fill="#10b981" fill-opacity="0.22" stroke="#6ee7b7" stroke-width="1.7"/><circle cx="20" cy="20" r="7.5" stroke="#fde68a" stroke-width="1.4" stroke-dasharray="3 3"/><path d="M20 13V27M13 20H27" stroke="#d1fae5" stroke-width="2.2" stroke-linecap="round"/></svg>`
@@ -360,6 +476,8 @@ const GAME_DATA = (() => {
     {
       id: 'm_diamond_body', name: '金刚不坏体', tier: 0, type: 'passive', color: '#f59e0b',
       vfx: 'diamond_shield', vfxLabel: '受击触发金色金刚罩',
+      lv4Desc: '【Lv.4 炉火纯青】护体反制反击伤害额外 +45%',
+      lv7Desc: '【Lv.7 登峰造极】战斗中常驻额外减伤 12%',
       desc: (lv) => `被动心法：防御 +${Math.round((0.10 + (lv - 1) * 0.025) * 100)}%，生命 +${Math.round((0.08 + (lv - 1) * 0.02) * 100)}%，受击浮现金刚护体盾`,
       passive: (lv) => ({ defPct: 0.10 + (lv - 1) * 0.025, hpPct: 0.08 + (lv - 1) * 0.02 }),
       iconSvg: `<svg viewBox="0 0 40 40" fill="none"><polygon points="20,6 32,12 32,25 20,34 8,25 8,12" fill="#f59e0b" fill-opacity="0.28" stroke="#fde68a" stroke-width="1.7" stroke-linejoin="round"/><polygon points="20,12 26,16 26,23 20,28 14,23 14,16" stroke="#fff" stroke-width="1.3" opacity="0.8"/></svg>`
@@ -367,6 +485,8 @@ const GAME_DATA = (() => {
     {
       id: 'm_wind_step', name: '缩地成寸步', tier: 0, type: 'passive', color: '#2dd4bf',
       vfx: 'wind_step', vfxLabel: '闪避触发青风残影环',
+      lv4Desc: '【Lv.4 炉火纯青】每次闪避额外回复 +15% 怒气',
+      lv7Desc: '【Lv.7 登峰造极】闪避反击倍率额外 +50%',
       desc: (lv) => `被动心法：身法 +${Math.round((0.12 + (lv - 1) * 0.025) * 100)}%，闪避 +${(4 + (lv - 1) * 0.9).toFixed(1)}%，闪避绽放青风幻影`,
       passive: (lv) => ({ spdPct: 0.12 + (lv - 1) * 0.025, dodge: 4 + (lv - 1) * 0.9 }),
       iconSvg: `<svg viewBox="0 0 40 40" fill="none"><path d="M8 15H24C27.5 15 29.5 12.5 29.5 10C29.5 7.5 27 6 24.5 7.5" stroke="#5eead4" stroke-width="2" stroke-linecap="round"/><path d="M6 21H29C32.5 21 34 23.5 34 25.5C34 28 31.5 29.5 29 28" stroke="#99f6e4" stroke-width="2" stroke-linecap="round"/><path d="M11 27H22" stroke="#2dd4bf" stroke-width="1.8" stroke-linecap="round"/></svg>`
@@ -374,6 +494,8 @@ const GAME_DATA = (() => {
     {
       id: 'm_blood_art', name: '噬血魔功', tier: 1, type: 'passive', color: '#fb7185',
       vfx: 'blood_siphon', vfxLabel: '吸血触发赤红汲魂流光',
+      lv4Desc: '【Lv.4 炉火纯青】血量低于 60% 时攻击额外 +18%',
+      lv7Desc: '【Lv.7 登峰造极】吸血转化效率大幅提升',
       desc: (lv) => `被动心法：攻击 +${Math.round((0.08 + (lv - 1) * 0.02) * 100)}%，吸血 +${(5 + (lv - 1) * 1.0).toFixed(1)}%，攻击汲取猩红血魂`,
       passive: (lv) => ({ atkPct: 0.08 + (lv - 1) * 0.02, lifesteal: 5 + (lv - 1) * 1.0 }),
       iconSvg: `<svg viewBox="0 0 40 40" fill="none"><path d="M20 7C20 7 30 18 30 24.5C30 30 25.5 34 20 34C14.5 34 10 30 10 24.5C10 18 20 7 20 7Z" fill="#e11d48" fill-opacity="0.45" stroke="#fda4af" stroke-width="1.7"/><path d="M16 24C16 26.5 17.8 28.5 20 29" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity="0.85"/></svg>`
@@ -381,6 +503,8 @@ const GAME_DATA = (() => {
     {
       id: 'm_chaos_sutra', name: '混沌开天录', tier: 2, type: 'passive', color: '#e879f9',
       vfx: 'chaos_vortex', vfxLabel: '奥义触发混沌星云震爆',
+      lv4Desc: '【Lv.4 炉火纯青】每回合开始自动回复 +12% 怒气',
+      lv7Desc: '【Lv.7 登峰造极】奥义额外造成敌方当前生命 10% 混沌真伤',
       desc: (lv) => `绝世心法：全属性 +${Math.round((0.09 + (lv - 1) * 0.022) * 100)}%，怒气回复大增，奥义附带混沌星云震爆`,
       passive: (lv) => ({ atkPct: 0.09 + (lv - 1) * 0.022, hpPct: 0.09 + (lv - 1) * 0.022, defPct: 0.09 + (lv - 1) * 0.022, rageBonus: 12 }),
       iconSvg: `<svg viewBox="0 0 40 40" fill="none"><circle cx="20" cy="20" r="13" fill="#a21caf" fill-opacity="0.28" stroke="#f0abfc" stroke-width="1.6"/><path d="M20 7A13 13 0 0 1 20 33A6.5 6.5 0 0 1 20 20A6.5 6.5 0 0 0 20 7Z" fill="#f5d0fe" fill-opacity="0.75"/><circle cx="20" cy="13.5" r="2" fill="#701a75"/><circle cx="20" cy="26.5" r="2" fill="#fff"/></svg>`
@@ -506,6 +630,82 @@ const GAME_DATA = (() => {
     return cur;
   }
 
+  // ============================================================
+  // 4. Boss 差异化机制表（历练精英/大关 Boss 触发，倒逼流派配队克制）
+  // ============================================================
+  const BOSS_TRAITS = {
+    thorns: {
+      id: 'thorns', name: '反伤玄甲', short: '反', color: '#f59e0b',
+      desc: '防御大幅提升，反弹 14% 普攻伤害',
+      counterTip: '敌方反伤厚甲！建议带吸血/回血（合欢宗、苏清婉、九转长生经、噬血魔功）稳血反杀'
+    },
+    frenzy: {
+      id: 'frenzy', name: '狂暴连斩', short: '狂', color: '#fb7185',
+      desc: '血量低于 50% 陷入狂暴（攻击+25%、连击+20%）',
+      counterTip: '敌方半血狂暴！建议带高闪避/金刚不坏体/白露妖姬，或直接爆发带走'
+    },
+    phantom: {
+      id: 'phantom', name: '魅影迷踪', short: '闪', color: '#38bdf8',
+      desc: '极高闪避，但无法闪避奥义、灵兽与主动秘籍！',
+      counterTip: '普攻极易被闪避！快去「功法」多装主动神通（青莲剑诀/太虚引雷术）+ 混沌开天录速攒奥义'
+    },
+    vamp: {
+      id: 'vamp', name: '嗜血再生', short: '愈', color: '#34d399',
+      desc: '每 2 回合吞噬妖气回复 9% 最大生命',
+      counterTip: '拖久会回满血！推荐青云剑宗/玄雷殿 + 赤霄女帝 + 离火焚天掌极限爆发压制'
+    },
+    tribulation: {
+      id: 'tribulation', name: '九霄天劫', short: '劫', color: '#c084fc',
+      desc: '每 2 回合降下天雷轰击，撑过雷劫即可化形飞升！',
+      counterTip: '天劫雷威极猛！建议先换齐高阶装备、升满宗门奥义、带上回血/护体功法再来渡劫'
+    }
+  };
+
+  // 大境界渡劫试炼 Boss（Lv.13 筑基 / Lv.25 金丹 / Lv.37 元婴）
+  function getTribulationBoss(targetStage) {
+    const form = HERO_FORMS[targetStage];
+    if (!form) return null;
+    const refLv = form.minLv;
+    const p = powerCurve(refLv);
+    const names = ['', '筑基心魔雷劫', '金丹九霄天劫', '元婴鸿蒙紫劫'];
+    // 精准锚定该境界玩家预期战力的 ~0.88x~0.95x，紧张刺激又绝非死墙
+    const mults = [1, 2.55, 5.2, 8.6];
+    const m = mults[targetStage] || 5.0;
+    const stats = {
+      hp: Math.round(520 * p * m),
+      atk: Math.round(54 * p * m),
+      def: Math.round(26 * p * m),
+      spd: Math.round(18 + refLv * 2.0),
+      crit: 14 + targetStage * 4,
+      combo: 8 + targetStage * 3,
+      dodge: 6,
+      lifesteal: 0
+    };
+    return {
+      targetStage,
+      form,
+      refLv,
+      name: names[targetStage] || `${form.realmTag}天劫`,
+      trait: BOSS_TRAITS.tribulation,
+      stats,
+      cp: calcCombatPower(stats),
+      reward: {
+        peaches: 25 + targetStage * 15,
+        stones: Math.round(280 * p),
+        jade: 30 + targetStage * 20
+      }
+    };
+  }
+
+  // ============================================================
+  // 5. 砍树随机奇遇事件配置（黑市仙商 / 太古炼丹炉 / 秘境裂缝）
+  // ============================================================
+  const CHOP_EVENTS = [
+    { id: 'merchant', name: '云游黑市仙商', tag: '限时奇遇', color: '#fbbf24' },
+    { id: 'furnace',  name: '太古炼丹炉',   tag: '机缘一搏', color: '#fb923c' },
+    { id: 'rift',     name: '上古秘境裂缝', tag: '二选一机缘', color: '#38bdf8' }
+  ];
+
   // 秘境副本（与统一成长曲线对齐）
   const DUNGEONS = [
     {
@@ -514,7 +714,8 @@ const GAME_DATA = (() => {
       getLayer(layer) {
         const refLv = 6 + (layer - 1) * 3;
         const p = powerCurve(refLv);
-        const layerBoost = 0.95 * Math.pow(1.24, layer - 1);
+        const l = Math.max(0, layer - 1);
+        const layerBoost = 0.95 + 7.5 * Math.pow(l / (l + 9), 1.25);
         const stats = {
           hp: Math.round(920 * p * layerBoost), atk: Math.round(92 * p * layerBoost), def: Math.round(45 * p * layerBoost),
           spd: Math.round(24 + refLv * 2.2), crit: Math.min(30, 6 + layer * 2),
@@ -532,7 +733,8 @@ const GAME_DATA = (() => {
       getLayer(layer) {
         const refLv = 7 + (layer - 1) * 3;
         const p = powerCurve(refLv);
-        const layerBoost = 0.95 * Math.pow(1.24, layer - 1);
+        const l = Math.max(0, layer - 1);
+        const layerBoost = 0.95 + 7.5 * Math.pow(l / (l + 9), 1.25);
         const stats = {
           hp: Math.round(1080 * p * layerBoost), atk: Math.round(84 * p * layerBoost), def: Math.round(58 * p * layerBoost),
           spd: Math.round(22 + refLv * 2.0), crit: Math.min(24, 5 + layer * 1.5),
@@ -556,10 +758,10 @@ const GAME_DATA = (() => {
   function getArenaOpponent(rank) {
     const r = Math.max(1, Math.min(100, rank));
     const progress = (101 - r) / 100; // 0.01 ~ 1.0
-    const refLv = Math.round(10 + progress * 30); // Lv.10 ~ Lv.40
+    const refLv = Math.round(10 + progress * 40); // Lv.10 ~ Lv.50
     const p = powerCurve(refLv);
-    // 随排名平滑匹配玩家全系统养成（装备+宗门+灵兽+道侣羁绊+功法+化形）
-    const tierBoost = 1.35 * Math.pow(1.064, Math.max(0, refLv - 10));
+    // 有界多项式平滑匹配对手全系统养成，榜一控制在 ~55万战力区间
+    const tierBoost = 1.15 + 5.8 * Math.pow(progress, 1.35);
     const stats = {
       hp: Math.round(1150 * p * tierBoost),
       atk: Math.round(112 * p * tierBoost),
@@ -590,9 +792,10 @@ const GAME_DATA = (() => {
     { id: 'ach_arena_50', title: '名扬仙界：斗法打入前 50 名', type: 'rank',   target: 50,  reward: { peaches: 40, stones: 900, jade: 60 } }
   ];
 
-  // 平滑升级经验曲线（避免后期太慢或前期一刀跳多级）
+  // 多项式升级经验曲线（全程保持约 4~6 刀升 1 级，绝不出现后期十亿经验断层）
   function expForLevel(lv) {
-    return Math.round(42 * Math.pow(1.20, lv - 1));
+    const x = Math.max(0, lv - 1);
+    return Math.round(45 * (1 + 0.35 * x + 0.055 * x * x));
   }
 
   function getRealmName(lv) {
@@ -659,7 +862,8 @@ const GAME_DATA = (() => {
     }
 
     const cp = calcCombatPower(stats);
-    const sellExp = Math.round((12 + itemLv * 2.2) * (1 + rarityId * 0.42) * Math.pow(1.13, Math.min(25, itemLv - 1)));
+    const ix = Math.max(0, itemLv - 1);
+    const sellExp = Math.round(11 * (1 + 0.24 * ix + 0.016 * ix * ix) * (1 + rarityId * 0.28));
     const sellStones = Math.round(12 * scale * rarity.sellMult);
 
     return {
@@ -669,26 +873,35 @@ const GAME_DATA = (() => {
     };
   }
 
-  // 关卡 Boss 生成（严格贴合该阶段玩家全系统预期战力，前 3 关爽推，中后期精准承压不崩坏）
+  // 关卡 Boss 生成（多项式成长 + 有界饱和系统倍率 + 差异化 Boss 机制）
   function getStageBoss(stageNum) {
     const name = BOSS_NAMES[(stageNum - 1) % BOSS_NAMES.length] + (stageNum > BOSS_NAMES.length ? ` · ${Math.ceil(stageNum / BOSS_NAMES.length)}阶` : '');
-    const refLv = 1 + (stageNum - 1) * 1.12;
+    const s = Math.max(0, stageNum - 1);
+    const refLv = 1 + s * 1.08;
     const p = powerCurve(refLv);
-    // 随关卡平滑匹配玩家全系统养成倍率（装备品质+宗门+灵兽+道侣羁绊+秘籍+化形）
-    const systemProgression = 0.88 * Math.pow(1.092, stageNum - 1);
+    const systemProgression = 0.85 + 16.5 * Math.pow(s / (s + 30), 1.48);
+
+    // 逢 3 / 5 / 8 / 10 关赋予差异化 Boss 特性
+    const mod = stageNum % 10;
+    let trait = null;
+    if (mod === 3) trait = BOSS_TRAITS.thorns;
+    else if (mod === 5) trait = BOSS_TRAITS.frenzy;
+    else if (mod === 8) trait = BOSS_TRAITS.phantom;
+    else if (mod === 0) trait = BOSS_TRAITS.vamp;
+
     const stats = {
-      hp:  Math.round(540 * p * systemProgression),
+      hp:  Math.round(540 * p * systemProgression * (trait && trait.id === 'vamp' ? 1.08 : 1.0)),
       atk: Math.round(58 * p * systemProgression),
-      def: Math.round(29 * p * systemProgression),
+      def: Math.round(29 * p * systemProgression * (trait && trait.id === 'thorns' ? 1.25 : 1.0)),
       spd: Math.round(18 + refLv * 2.2),
-      crit: Math.min(34, Math.round(stageNum * 1.2)),
-      combo: Math.min(24, Math.max(0, Math.round((stageNum - 3) * 1.1))),
-      dodge: Math.min(20, Math.max(0, Math.round((stageNum - 4) * 1.0))),
+      crit: Math.min(34, Math.round(stageNum * 1.1)),
+      combo: Math.min(28, Math.max(0, Math.round((stageNum - 3) * 1.0)) + (trait && trait.id === 'frenzy' ? 8 : 0)),
+      dodge: Math.min(38, Math.max(0, Math.round((stageNum - 4) * 0.9)) + (trait && trait.id === 'phantom' ? 18 : 0)),
       lifesteal: 0
     };
     const cp = calcCombatPower(stats);
     return {
-      stage: stageNum, refLv, name, stats, cp,
+      stage: stageNum, refLv, name, trait, stats, cp,
       reward: {
         peaches: Math.min(45, Math.round(12 + stageNum * 1.6)),
         stones: Math.round(55 * p),
@@ -742,11 +955,11 @@ const GAME_DATA = (() => {
   };
 
   return {
-    powerCurve, RARITIES, SLOTS, AFFIXES, TREE_LEVELS, QUESTS,
-    SECTS, COMPANIONS, BONDS, MANUALS,
+    powerCurve, RARITIES, SLOTS, AFFIXES, AFFIX_SETS, TREE_LEVELS, QUESTS,
+    SECTS, SECT_RANKS, COMPANIONS, BONDS, MANUALS, MANUAL_COMBOS, BOSS_TRAITS, CHOP_EVENTS,
     GACHA_TIERS, SPIRIT_BEASTS, STAR_SHARDS, GACHA_COST_1, GACHA_COST_10, GACHA_PITY_MAX,
     UNLOCKS, HERO_FORMS, DUNGEONS, ACHIEVEMENTS, ICONS,
-    expForLevel, getRealmName, getHeroForm, calcCombatPower, calcDamage,
+    expForLevel, getRealmName, getHeroForm, getTribulationBoss, calcCombatPower, calcDamage,
     generateGear, getStageBoss, rollSpiritBeast, getBeastStarMult, getArenaOpponent
   };
 })();
