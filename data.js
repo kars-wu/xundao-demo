@@ -873,6 +873,46 @@ const GAME_DATA = (() => {
     };
   }
 
+  // 无损重算旧版老存档装备属性（消除 v0.2 及以前指数爆炸遗留的“几亿亿”战力）
+  function recalcGearItem(item) {
+    if (!item || !item.slotId) return item;
+    const slot = SLOTS.find(s => s.id === item.slotId) || SLOTS[0];
+    const rarityId = Math.max(0, Math.min(RARITIES.length - 1, Number(item.rarityId) || 0));
+    const rarity = RARITIES[rarityId];
+    const itemLv = Math.max(1, Math.min(999, Math.round(Number(item.level) || 1)));
+    const scale = powerCurve(itemLv);
+
+    const stats = {
+      hp:  Math.max(10, Math.round(72 * slot.weights.hp  * scale * rarity.mult)),
+      atk: Math.max(4,  Math.round(14 * slot.weights.atk * scale * rarity.mult)),
+      def: Math.max(3,  Math.round(8.5 * slot.weights.def * scale * rarity.mult)),
+      spd: Math.max(2,  Math.round((5 + itemLv * 0.65) * slot.weights.spd * (0.85 + rarity.mult * 0.22))),
+      crit: 0, combo: 0, dodge: 0, lifesteal: 0
+    };
+
+    const affixes = Array.isArray(item.affixes) ? item.affixes.map(af => {
+      const val = Math.min(18, Math.max(1, Number(af.value) || 3));
+      if (stats[af.key] !== undefined) stats[af.key] = val;
+      return Object.assign({}, af, { value: val });
+    }) : [];
+
+    const cp = calcCombatPower(stats);
+    const ix = Math.max(0, itemLv - 1);
+    const sellExp = Math.round(11 * (1 + 0.24 * ix + 0.016 * ix * ix) * (1 + rarityId * 0.28));
+    const sellStones = Math.round(12 * scale * rarity.sellMult);
+
+    return Object.assign({}, item, {
+      slotName: slot.name,
+      rarityId,
+      level: itemLv,
+      stats,
+      affixes,
+      cp,
+      sellExp,
+      sellStones
+    });
+  }
+
   // 关卡 Boss 生成（多项式成长 + 有界饱和系统倍率 + 差异化 Boss 机制）
   function getStageBoss(stageNum) {
     const name = BOSS_NAMES[(stageNum - 1) % BOSS_NAMES.length] + (stageNum > BOSS_NAMES.length ? ` · ${Math.ceil(stageNum / BOSS_NAMES.length)}阶` : '');
@@ -960,6 +1000,6 @@ const GAME_DATA = (() => {
     GACHA_TIERS, SPIRIT_BEASTS, STAR_SHARDS, GACHA_COST_1, GACHA_COST_10, GACHA_PITY_MAX,
     UNLOCKS, HERO_FORMS, DUNGEONS, ACHIEVEMENTS, ICONS,
     expForLevel, getRealmName, getHeroForm, getTribulationBoss, calcCombatPower, calcDamage,
-    generateGear, getStageBoss, rollSpiritBeast, getBeastStarMult, getArenaOpponent
+    generateGear, recalcGearItem, getStageBoss, rollSpiritBeast, getBeastStarMult, getArenaOpponent
   };
 })();

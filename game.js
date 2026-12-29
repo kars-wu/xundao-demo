@@ -75,9 +75,12 @@
       speedMult: 1,
       battleSpeed: 1,
       battleAutoSkill: false,
-      forceNextRarity: null
+      forceNextRarity: null,
+      balanceVer: 3
     };
   }
+
+  let migratedFromLegacy = false;
 
   const BAG_CAPACITY = 36;
   let state = loadState();
@@ -126,9 +129,33 @@
       if (merged.sectId && !GAME_DATA.SECTS.some(s => s.id === merged.sectId)) {
         merged.sectId = 'hehuan';
       }
-      if (merged.pendingGear) {
-        // 保留上次未二选一的待处理装备
+
+      // v0.3.1 无损老存档平衡迁移：彻底重算旧版指数爆炸的装备与资源（保留等级/宗门/道侣/灵兽/功法）
+      const hasLegacyInflation = (parsed.balanceVer || 0) < 3
+        || Object.values(merged.equipped).some(it => it && (!Number.isFinite(it.cp) || it.cp > 2e8))
+        || merged.bag.some(it => it && (!Number.isFinite(it.cp) || it.cp > 2e8))
+        || !Number.isFinite(merged.stones) || merged.stones > 5e8;
+
+      if (hasLegacyInflation) {
+        merged.level = Math.max(1, Math.min(500, Math.round(Number(merged.level) || 1)));
+        const p = GAME_DATA.powerCurve(merged.level);
+        Object.keys(merged.equipped).forEach(k => {
+          if (merged.equipped[k]) merged.equipped[k] = GAME_DATA.recalcGearItem(merged.equipped[k]);
+        });
+        merged.bag = merged.bag.map(it => it ? GAME_DATA.recalcGearItem(it) : it).filter(Boolean);
+        if (merged.pendingGear) merged.pendingGear = GAME_DATA.recalcGearItem(merged.pendingGear);
+
+        const maxStones = Math.round(18000 * p);
+        if (!Number.isFinite(merged.stones) || merged.stones > maxStones) merged.stones = maxStones;
+        if (!Number.isFinite(merged.afkStones) || merged.afkStones > maxStones) merged.afkStones = Math.min(maxStones, Math.round(450 * p));
+        const maxExp = GAME_DATA.expForLevel(merged.level);
+        if (!Number.isFinite(merged.exp) || merged.exp > maxExp) merged.exp = Math.floor(maxExp * 0.65);
+
+        merged.balanceVer = 3;
+        migratedFromLegacy = true;
+        try { localStorage.setItem(SAVE_KEY, JSON.stringify(merged)); } catch (_) {}
       }
+
       return merged;
     } catch (e) {
       return createDefaultState();
@@ -5263,6 +5290,9 @@
 
     bindDebugPanel();
     renderAll();
+    if (migratedFromLegacy) {
+      setTimeout(() => showToast('✨ 已无损适配 v0.3 平衡数值，旧装备属性已自动重算！'), 450);
+    }
     if (state.pendingGear) {
       renderCompareCard(state.pendingGear, false);
       $('compare-overlay').classList.remove('hidden');
